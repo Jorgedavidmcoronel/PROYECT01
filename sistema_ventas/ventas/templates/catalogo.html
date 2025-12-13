@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Tienda de Leti</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background-color: #f4f4f4; }
+        .tarjeta { 
+            background: white; 
+            padding: 15px; 
+            border-radius: 8px; 
+            margin-bottom: 10px; 
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1); 
+        }
+        .precio { color: green; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Lista de Productos Disponibles</h1>
+    
+    {% for p in productos %}
+        <div class="tarjeta">
+            <h3>{{ p.nombre }}</h3>
+            <p class="precio">Gs. {{ p.precio }}</p>
+            <p>Stock disponible: {{ p.stock }}</p>
+        </div>
+    {% empty %}
+        <p>No hay productos cargados aún.</p>
+    {% endfor %}
+    
+</body>
+</html>
