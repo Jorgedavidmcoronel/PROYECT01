@@ -598,3 +598,44 @@ pre.codigo { background: var(--superficie-3); padding: 10px 12px; border-radius:
   .vista { padding: 0; max-width: none; }
   .card { border: 1px solid #ccc; break-inside: avoid; }
 }
+
+/* ---------- v1.1: impresión, responsables, papelera, control, IA ---------- */
+.impresion-previa { display: flex; flex-direction: column; gap: 12px; }
+.impresion-opciones { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 12px; border: 1px solid var(--borde); border-radius: var(--radio-chico); background: var(--acento-suave); }
+.impresion-opciones label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.86rem; }
+.impresion-opciones select { width: auto; }
+.impresion-firmas { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.86rem; font-weight: 600; }
+.impresion-marco { width: 100%; height: min(70vh, 900px); border: 1px solid var(--borde); border-radius: var(--radio-chico); background: #e2e8f0; }
+.switch-chico .switch-pista { width: 30px; height: 17px; }
+.switch-chico .switch-texto { font-size: 0.84rem; font-weight: 500; }
+.selector-imagen { display: flex; gap: 14px; align-items: center; padding: 12px; border: 1px dashed var(--borde-fuerte); border-radius: var(--radio-chico); }
+.selector-imagen-vista { width: 150px; height: 80px; display: grid; place-items: center; border-radius: 8px; background: repeating-conic-gradient(var(--borde) 0 25%, transparent 0 50%) 0 0 / 14px 14px; overflow: hidden; flex-shrink: 0; }
+.selector-imagen-vista img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.selector-imagen-vista.es-firma { background: #fff; }
+.selector-imagen-acciones { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.grid-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.tarjeta-persona { display: flex; flex-direction: column; gap: 12px; }
+.tarjeta-persona.inactiva { opacity: 0.6; }
+.tarjeta-persona-cab { display: flex; gap: 12px; align-items: center; }
+.tarjeta-persona-cab div { display: flex; flex-direction: column; }
+.tarjeta-persona-datos { display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; }
+.tarjeta-persona-datos .ico { width: 14px; height: 14px; vertical-align: -2px; color: var(--tenue); }
+.firma-mini { height: 70px; display: grid; place-items: center; background: #fff; border: 1px solid var(--borde); border-radius: 8px; }
+.firma-mini img { max-height: 62px; max-width: 90%; }
+.lista-responsables { display: flex; flex-direction: column; gap: 8px; }
+.fila-responsable { display: grid; grid-template-columns: 2fr 1.2fr 1.5fr auto; gap: 8px; align-items: center; }
+.lista-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.perfil-ia { border: 1px solid var(--borde); border-radius: var(--radio-chico); padding: 14px; margin-bottom: 12px; background: color-mix(in srgb, var(--acento) 4%, var(--superficie)); }
+.perfil-ia .fila-botones { margin-top: 10px; }
+.matriz-permisos td.centrado, .matriz-permisos th { text-align: center; }
+.matriz-permisos td:first-child, .matriz-permisos th:first-child { text-align: left; }
+.hallazgo summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; list-style: none; }
+.hallazgo summary::-webkit-details-marker { display: none; }
+.hallazgo[open] summary { margin-bottom: 8px; }
+.respuesta-ia { line-height: 1.6; }
+tr.fila-anulada td { opacity: 0.55; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--error) 60%, transparent); }
+tr.fila-anulada td:last-child, tr.fila-anulada td.acciones { text-decoration: none; opacity: 1; }
+@media (max-width: 720px) {
+  .fila-responsable { grid-template-columns: 1fr; }
+  .selector-imagen { flex-direction: column; align-items: flex-start; }
+}
