@@ -137,6 +137,14 @@ export function movimientosPorCuenta(asientos) {
   return mapa;
 }
 
+export function listaPrefijos(valor) {
+  return String(valor ?? "").split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+}
+
+export function grupoDe(cuenta) {
+  return String(cuenta).split(".")[0];
+}
+
 export function balanceSumasSaldos(cuentas, asientos, params) {
   const mov = movimientosPorCuenta(asientos);
   const filas = new Map();
@@ -156,7 +164,7 @@ export function balanceSumasSaldos(cuentas, asientos, params) {
   const p = params.prefijos;
   return [...filas.values()]
     .map((f) => {
-      const deudora = f.naturaleza ? f.naturaleza === "deudora" : [p.activo, p.egresos].some((x) => String(f.cuenta).startsWith(x));
+      const deudora = f.naturaleza ? f.naturaleza === "deudora" : [...listaPrefijos(p.activo), ...listaPrefijos(p.egresos)].includes(grupoDe(f.cuenta));
       const saldo = f.debe - f.haber;
       return { ...f, saldo, saldoDeudor: saldo > 0 ? saldo : 0, saldoAcreedor: saldo < 0 ? -saldo : 0, deudora, nivel: String(f.cuenta).split(".").length };
     })
