@@ -1,136 +1,232 @@
 rules_version = '2';
 
-// Contable PY · reglas de seguridad
+// Contable PY · reglas de seguridad (v1.2)
 // - Cada usuario tiene una ficha en accesos/{correo} con su rol (admin, contador, operador, consulta),
 //   las empresas a las que accede (["*"] = todas) y si está activo.
+// - Los permisos de cada rol (los mismos de Configuración → Usuarios) se aplican también aquí, en el
+//   servidor: cargar, modificar, anular, enviar a la papelera, restaurar, borrar definitivamente,
+//   configurar, empresas, responsables y SIFEN. Si se personalizan en config/roles, rigen esos.
+// - "Quién lo hizo" (createdBy, updatedBy, eliminadoPor, anuladoPor y el usuario de la auditoría)
+//   tiene que ser el correo de quien escribe: nadie puede registrar algo a nombre de otro.
+// - Nadie borra físicamente datos contables salvo un administrador (o un rol con permiso "purgar"):
+//   el resto "elimina" marcando eliminado = true (papelera).
 // - Se mantiene la lista anterior config/acceso {emails[], admins[]} por compatibilidad.
-// - Nadie borra físicamente datos contables salvo un administrador: el resto "elimina" marcando
-//   eliminado = true (papelera), que es una modificación.
+//
+// Cada regla calcula una sola vez el acceso del usuario (función acceso()) y lo pasa como parámetro:
+// Firestore evalúa como máximo 1000 expresiones por pedido.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // Primer administrador: reemplazá por tu correo de Google (en minúsculas).
-    function esAdminFijo() {
-      return correo() in ['TU_CORREO@gmail.com'.lower()];
+    function adminsFijos() {
+      return ['TU_CORREO@gmail.com'.lower()];
     }
 
-    function autenticado() {
-      return request.auth != null
+    // Copia de ROLES_DEFECTO (js/config.js). Quien está en la lista anterior sin ficha cuenta como contador.
+    function permisosDefecto(r) {
+      return {
+        'contador': {'ver': true, 'crear': true, 'editar': true, 'anular': true, 'eliminar': true, 'restaurar': true, 'purgar': false, 'imprimir': true, 'configurar': true, 'empresas': true, 'responsables': true, 'usuarios': false, 'sifen': true},
+        'operador': {'ver': true, 'crear': true, 'editar': true, 'imprimir': true},
+        'consulta': {'ver': true, 'imprimir': true}
+      }.get(r, {'ver': true});
+    }
+
+    function permisosRol(r) {
+      let rutaRoles = /databases/$(database)/documents/config/roles;
+      let personalizado = exists(rutaRoles) ? get(rutaRoles).data.get('roles', {}).get(r, {}).get('permisos', null) : null;
+      return personalizado != null ? personalizado : permisosDefecto(r);
+    }
+
+    // Todo lo que hace falta saber del usuario, en un solo mapa:
+    // {correo, admin, ok (autorizado), ficha (tiene ficha propia), empresas[], permisos{}}
+    function acceso() {
+      let autenticado = request.auth != null
         && request.auth.token.email != null
         && request.auth.token.email_verified == true;
+      let correo = autenticado ? request.auth.token.email.lower() : '';
+      let rutaFicha = /databases/$(database)/documents/accesos/$(correo);
+      let tieneFicha = autenticado && exists(rutaFicha);
+      let ficha = tieneFicha ? get(rutaFicha).data : {};
+      let activa = tieneFicha && ficha.get('activo', true) == true;
+      let rol = ficha.get('rol', 'consulta');
+      let rutaLegado = /databases/$(database)/documents/config/acceso;
+      let legado = (autenticado && !tieneFicha && exists(rutaLegado)) ? get(rutaLegado).data : {};
+      let admin = autenticado && (
+        correo in adminsFijos()
+        || (activa && rol == 'admin')
+        || (!tieneFicha && correo in legado.get('admins', []))
+      );
+      let ok = admin || activa || (autenticado && !tieneFicha && correo in legado.get('emails', []));
+      return {
+        'correo': correo,
+        'admin': admin,
+        'ok': ok,
+        'ficha': tieneFicha,
+        'empresas': (admin || !tieneFicha) ? ['*'] : ficha.get('empresas', ['*']),
+        'permisos': admin ? {} : (ok ? permisosRol(tieneFicha ? rol : 'contador') : {})
+      };
     }
 
-    function correo() {
-      return request.auth.token.email.lower();
+    function permite(u, p) {
+      return u.admin || (u.ok && u.permisos.get(p, false) == true);
     }
 
-    // ---- Ficha individual (accesos/{correo}) ----
-    function tieneFicha() {
-      return exists(/databases/$(database)/documents/accesos/$(correo()));
-    }
-    function ficha() {
-      return get(/databases/$(database)/documents/accesos/$(correo())).data;
-    }
-    function fichaActiva() {
-      return tieneFicha() && ficha().get('activo', true) == true;
-    }
-    function rol() {
-      return ficha().get('rol', 'consulta');
+    function veEmpresa(u, empresaId) {
+      return u.admin || (u.ok && u.empresas.hasAny(['*', empresaId]));
     }
 
-    // ---- Lista anterior (config/acceso) ----
-    function existeLegado() {
-      return exists(/databases/$(database)/documents/config/acceso);
+    // ---- Quién lo hizo ----
+    function soyYo(u, campo) {
+      let v = request.resource.data.get(campo, '');
+      return v is string && v.lower() == u.correo;
     }
-    function legado() {
-      return get(/databases/$(database)/documents/config/acceso).data;
+    function cambia(campo) {
+      return request.resource.data.get(campo, null) != resource.data.get(campo, null);
     }
-    function enLegado(lista) {
-      return existeLegado() && correo() in legado().get(lista, []);
+    // Un registro nuevo lleva el correo de quien lo carga.
+    function sellosAlta(u) {
+      return u.admin || (soyYo(u, 'createdBy') && soyYo(u, 'updatedBy'));
     }
-
-    function esAdmin() {
-      return autenticado() && (
-        esAdminFijo()
-        || (fichaActiva() && rol() == 'admin')
-        || (!tieneFicha() && enLegado('admins'))
+    // Al modificar: updatedBy es quien escribe, el autor original no cambia (salvo que no tuviera)
+    // y eliminadoPor / anuladoPor sólo pueden quedar vacíos o con el correo propio.
+    function sellosCambio(u) {
+      return u.admin || (
+        soyYo(u, 'updatedBy')
+        && (!cambia('createdBy') || (resource.data.get('createdBy', '') == '' && soyYo(u, 'createdBy')))
+        && (!cambia('eliminadoPor') || request.resource.data.get('eliminadoPor', '') == '' || soyYo(u, 'eliminadoPor'))
+        && (!cambia('anuladoPor') || request.resource.data.get('anuladoPor', '') == '' || soyYo(u, 'anuladoPor'))
       );
     }
 
-    function autorizado() {
-      return autenticado() && (esAdmin() || fichaActiva() || (!tieneFicha() && enLegado('emails')));
+    // Qué permiso exige una modificación según lo que cambia.
+    function permisoCambio(u, permisoEdicion) {
+      let antes = resource.data;
+      let despues = request.resource.data;
+      let papelera = despues.get('eliminado', false) == true && antes.get('eliminado', false) != true;
+      let sale = antes.get('eliminado', false) == true && despues.get('eliminado', false) != true;
+      let anulado = antes.get('estado', '') == 'ANULADO' || despues.get('estado', '') == 'ANULADO';
+      return papelera ? permite(u, 'eliminar')
+        : sale ? permite(u, 'restaurar')
+        : anulado ? permite(u, 'anular')
+        : permisoEdicion;
     }
 
-    // Puede cargar y modificar (no es sólo consulta).
-    function escribe() {
-      return esAdmin() || (autorizado() && (!tieneFicha() || rol() in ['contador', 'operador']));
-    }
-
-    function veEmpresa(empresaId) {
-      return esAdmin() || (autorizado() && (!tieneFicha() || ficha().get('empresas', ['*']).hasAny(['*', empresaId])));
+    function modificar(u, permisoEdicion) {
+      return permisoCambio(u, permisoEdicion) && sellosCambio(u);
     }
 
     // ---- Usuarios ----
     match /accesos/{email} {
-      allow read: if esAdmin() || (autenticado() && email == correo());
-      allow write: if esAdmin();
+      allow read: if acceso().admin || (request.auth != null && request.auth.token.email != null && email == request.auth.token.email.lower());
+      allow create, delete: if acceso().admin;
       // Cada uno sólo puede actualizar su fecha de último ingreso y su nombre.
-      allow update: if autenticado() && email == correo() && resource.data.get('activo', true) == true
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoIngreso', 'nombre', 'updatedAt', 'updatedBy']);
+      allow update: if acceso().admin || (
+        request.auth != null && request.auth.token.email_verified == true && email == request.auth.token.email.lower()
+        && resource.data.get('activo', true) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoIngreso', 'nombre', 'updatedAt', 'updatedBy'])
+      );
     }
 
-    match /config/acceso {
-      allow read: if autorizado();
-      allow write: if esAdmin();
-    }
-
-    match /config/roles {
-      allow read: if autorizado();
-      allow write: if esAdmin();
-    }
-
-    // Configuración general: catálogos, RG 90, membrete, impresión, integraciones
+    // Configuración. Las reglas se suman, por eso cada documento especial se resuelve en un solo bloque.
     match /config/{documento} {
-      allow read: if autorizado();
-      allow write: if esAdmin() || (escribe() && !(documento in ['acceso', 'roles']));
+      // config/acceso (lista anterior): sólo administradores y quienes todavía entran por ella.
+      // config/secretos (token del puente SIFEN): sólo quien usa SIFEN.
+      allow read: if leerConfig(acceso(), documento);
+      allow write: if escribirConfig(acceso(), documento);
+    }
+
+    function leerConfig(u, documento) {
+      return documento == 'acceso' ? (u.admin || (u.ok && !u.ficha))
+        : documento == 'secretos' ? permite(u, 'sifen')
+        : u.ok;
+    }
+
+    function escribirConfig(u, documento) {
+      return u.admin || (
+        u.ok
+        && !(documento in ['acceso', 'roles'])
+        && soyYo(u, 'updatedBy')
+        && (documento == 'secretos'
+          ? (permite(u, 'configurar') && permite(u, 'sifen'))
+          : (permite(u, 'configurar')
+            // Responsables: sólo el membrete y el formato de impresión.
+            || (permite(u, 'responsables') && resource != null
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estudio', 'impresion', 'updatedAt', 'updatedBy']))))
+      );
     }
 
     // ---- Datos compartidos entre empresas ----
-    match /profesionales/{id} {
-      allow read: if autorizado();
-      allow create, update: if escribe();
-      allow delete: if esAdmin();
+    function gestionaResponsables(u) {
+      return permite(u, 'responsables') || permite(u, 'empresas');
     }
 
+    match /profesionales/{id} {
+      allow read: if acceso().ok;
+      allow create: if crearResponsable(acceso());
+      allow update: if modificarResponsable(acceso());
+      allow delete: if permite(acceso(), 'purgar');
+    }
+    function crearResponsable(u) {
+      return gestionaResponsables(u) && sellosAlta(u);
+    }
+    function modificarResponsable(u) {
+      return modificar(u, gestionaResponsables(u));
+    }
+
+    // Logos, pie de página y firmas. Las ve todo usuario autorizado (hacen falta para imprimir);
+    // sólo las cambia quien gestiona responsables o empresas.
     match /imagenes/{id} {
-      allow read: if autorizado();
-      allow create, update, delete: if escribe();
+      allow read: if acceso().ok;
+      allow create: if crearResponsable(acceso());
+      allow update: if escribirImagen(acceso());
+      allow delete: if gestionaResponsables(acceso());
+    }
+    function escribirImagen(u) {
+      return gestionaResponsables(u) && sellosCambio(u);
     }
 
     // ---- Empresas ----
     match /empresas/{empresaId} {
-      allow read: if veEmpresa(empresaId);
-      allow create: if escribe();
-      allow update: if escribe() && veEmpresa(empresaId);
-      allow delete: if esAdmin();
+      allow read: if veEmpresa(acceso(), empresaId);
+      allow create: if crearEmpresa(acceso());
+      allow update: if modificarEmpresa(acceso(), empresaId);
+      allow delete: if permite(acceso(), 'purgar');
 
       match /{coleccion}/{documento} {
-        allow read: if veEmpresa(empresaId);
-        allow create, update: if coleccion != 'auditoria' && escribe() && veEmpresa(empresaId);
-        allow delete: if esAdmin();
+        allow read: if veEmpresa(acceso(), empresaId);
+        allow create: if crearRegistro(acceso(), empresaId, coleccion);
+        allow update: if modificarRegistro(acceso(), empresaId, coleccion);
+        allow delete: if borrarRegistro(acceso(), coleccion);
       }
+    }
 
-      match /auditoria/{documento} {
-        allow read: if veEmpresa(empresaId);
-        allow create: if autorizado() && veEmpresa(empresaId);
-        allow update, delete: if esAdmin();
-      }
+    function crearEmpresa(u) {
+      return permite(u, 'empresas') && sellosAlta(u);
+    }
+    function modificarEmpresa(u, empresaId) {
+      return veEmpresa(u, empresaId) && modificar(u, permite(u, 'empresas') || permite(u, 'configurar'));
+    }
+
+    // Auditoría: cada uno registra sólo a su nombre; nadie la modifica salvo un administrador.
+    function crearRegistro(u, empresaId, coleccion) {
+      return veEmpresa(u, empresaId) && (
+        coleccion == 'auditoria'
+          ? (u.admin || soyYo(u, 'usuario'))
+          : (permite(u, 'crear') && sellosAlta(u))
+      );
+    }
+    function modificarRegistro(u, empresaId, coleccion) {
+      return u.admin || (coleccion != 'auditoria' && veEmpresa(u, empresaId) && modificar(u, permite(u, 'editar')));
+    }
+
+    function borrarRegistro(u, coleccion) {
+      return coleccion == 'auditoria' ? u.admin : permite(u, 'purgar');
     }
 
     // Datos privados de cada usuario (por ejemplo, sus claves de IA si elige guardarlas en la cuenta)
     match /usuarios/{uid}/{documento=**} {
-      allow read, write: if autenticado() && request.auth.uid == uid;
+      allow read, write: if request.auth != null && request.auth.token.email_verified == true && request.auth.uid == uid;
     }
 
     match /{documento=**} {

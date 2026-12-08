@@ -90,6 +90,11 @@ y abrí `http://localhost:5500`.
 
 - Cada usuario tiene una ficha `accesos/{correo}` con **rol** (Administrador, Contador, Operador de carga, Sólo consulta), **empresas** a las que accede y si está **activo**. Los permisos de cada rol se editan en *Configuración → Usuarios y permisos*; las reglas de Firestore aplican lo mismo del lado del servidor.
 - Cada registro guarda quién lo cargó y quién lo modificó, y *Reportes → Auditoría* muestra la actividad por usuario.
+- **Seguridad en el servidor (reglas de Firestore):**
+  - Quien no tiene acceso puede ingresar con Google, pero no lee ni escribe nada.
+  - Los permisos de cada rol (cargar, modificar, anular, enviar a la papelera, restaurar, borrar definitivamente, configurar, empresas, responsables, SIFEN) se controlan en el servidor, no sólo en la pantalla.
+  - "Quién lo hizo" (`createdBy`, `updatedBy`, `eliminadoPor`, `anuladoPor` y el usuario de la auditoría) tiene que ser el correo de quien escribe: nadie puede registrar algo a nombre de otro. La auditoría sólo la modifica un administrador.
+  - La lista anterior `config/acceso` sólo la ven los administradores, y el token del puente SIFEN se guarda aparte (`config/secretos`), sólo para usuarios con permiso de SIFEN.
 - **Eliminar** no borra: marca el registro (`eliminado`, `eliminadoPor`, `motivoEliminacion`) y lo manda a la **Papelera**. **Anular** deja el comprobante visible pero fuera de IVA, RG 90 y contabilidad. Sólo un administrador puede **borrar definitivamente**.
 
 ## Impresión
@@ -107,6 +112,7 @@ Todos los listados, libros, reportes y documentos (ficha de comprobante, asiento
 accesos/{correo}               { rol, empresas[], activo, nombre, ultimoIngreso }
 config/roles                   { roles: { contador: { permisos{} }, … } }
 config/acceso                  { emails[], admins[] }   (lista anterior, compatible)
+config/secretos                { sifenToken }   (sólo usuarios con permiso de SIFEN)
 profesionales/{id}             { nombre, titulo, funcion, documento, dv, registro, organismoRegistro, firmaId }
 imagenes/{id}                  { dataUrl (PNG), ancho, alto, tipo: logo|firma|pie }
 config/general                 { tiposComprobante[], …, rg90{}, impresion{}, estudio{}, sifen{} }
