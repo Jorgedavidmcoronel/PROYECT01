@@ -234,22 +234,25 @@ function pantallaNoAutorizado(detalle = "") {
 async function cargarSesion() {
   pantallaCentrada(`${marcaHtml()}${cargando("Preparando tu espacio de trabajo…")}`);
   db.setUsuario(estado.usuario);
-  try {
-    estado.acceso = await db.leerDoc("config/acceso");
-  } catch (e) {
-    if (e?.code === "permission-denied") return pantallaNoAutorizado();
-    return pantallaNoAutorizado(traducirError(e));
-  }
-  const email = estado.usuario.email;
-  if (estado.modo === "local") {
-    estado.rol = "admin";
-  } else {
-    // 1) Ficha de acceso individual (accesos/{correo}) con rol y empresas; 2) listas antiguas de config/acceso.
+  const email = String(estado.usuario.email || "").toLowerCase();
+  if (estado.modo !== "local") {
+    // 1) Ficha de acceso individual (accesos/{correo}) con rol y empresas.
     try {
       estado.miAcceso = await db.leerDoc(`accesos/${email}`);
     } catch {
       estado.miAcceso = null;
     }
+  }
+  // 2) Lista antigua (config/acceso): las reglas sólo la muestran a administradores y a quienes entran por ella.
+  try {
+    estado.acceso = await db.leerDoc("config/acceso");
+  } catch (e) {
+    estado.acceso = null;
+    if (!estado.miAcceso) return pantallaNoAutorizado(e?.code === "permission-denied" ? "" : traducirError(e));
+  }
+  if (estado.modo === "local") {
+    estado.rol = "admin";
+  } else {
     const legado = estado.acceso || {};
     const enLista = (l) => (l || []).map((x) => String(x).toLowerCase()).includes(email);
     if (estado.miAcceso) {

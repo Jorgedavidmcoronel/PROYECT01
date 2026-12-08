@@ -156,14 +156,34 @@ export function urlConsultaPublica(ctx, cdc) {
 }
 
 // ---------- Puente SIFEN (servidor con el certificado) ----------
+// El token del puente vive en config/secretos, que las reglas sólo dejan leer a quien usa SIFEN.
+let tokenCache = null;
+export async function tokenPuente(ctx, { fresco = false } = {}) {
+  if (tokenCache !== null && !fresco) return tokenCache;
+  let token = "";
+  try {
+    token = (await ctx.db.leerDoc("config/secretos"))?.sifenToken || "";
+  } catch {
+    /* sin permiso o sin documento */
+  }
+  tokenCache = token || configSifen(ctx).token || "";
+  return tokenCache;
+}
+
+export async function guardarTokenPuente(ctx, token) {
+  await ctx.db.escribirDoc("config/secretos", { sifenToken: token });
+  tokenCache = token;
+}
+
 async function llamarPuente(ctx, ruta, cuerpo) {
   const cfg = configSifen(ctx);
+  const token = await tokenPuente(ctx);
   if (cfg.modo !== "puente" || !cfg.urlPuente) throw new Error("La conexión con SIFEN no está configurada (Configuración → Integraciones).");
   let resp;
   try {
     resp = await fetch(`${cfg.urlPuente.replace(/\/+$/, "")}${ruta}`, {
       method: cuerpo ? "POST" : "GET",
-      headers: { "Content-Type": "application/json", ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}) },
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: cuerpo ? JSON.stringify({ ambiente: cfg.ambiente, empresaRuc: ctx.empresa?.ruc, ...cuerpo }) : undefined,
     });
   } catch {

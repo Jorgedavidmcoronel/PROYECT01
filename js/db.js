@@ -287,12 +287,13 @@ export const db = {
     invalidar(ruta);
   },
 
-  async guardarLote(ruta, docs) {
+  // conservarSellos: sólo al restaurar un respaldo (administrador), para mantener quién cargó y modificó cada registro.
+  async guardarLote(ruta, docs, { conservarSellos = false } = {}) {
     exigir("crear", ruta);
     const sello = marcaAlta();
     const ops = docs.map((d) => {
       const { id, ...resto } = d;
-      return { tipo: "set", ruta, id: id || uid(), doc: { ...sello, ...resto } };
+      return { tipo: "set", ruta, id: id || uid(), doc: conservarSellos ? { ...sello, ...resto } : { ...sello, ...resto, ...marcaModificacion() } };
     });
     await adaptador.lote(ops);
     invalidar(ruta);
