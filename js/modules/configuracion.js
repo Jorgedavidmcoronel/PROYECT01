@@ -4,7 +4,7 @@ import { APP, COLECCIONES_EMPRESA, PARAMETROS_DEFECTO, IA_PROVEEDORES, IA_TAREAS
 import { cargarConfigIA, guardarConfigIA, preguntarIA, listarModelos } from "../ai.js";
 import { selectorImagen } from "../imagen.js";
 import { configImpresion, configEstudio, imprimirDocumento } from "../imprimir.js";
-import { configSifen, puente as puenteSifen } from "../sifen.js";
+import { configSifen, puente as puenteSifen, tokenPuente, guardarTokenPuente } from "../sifen.js";
 import { guardarConfigFirebase, borrarConfigFirebase, obtenerConfigFirebase, firebaseConfig, configuracionValida } from "../firebase-config.js";
 
 const PESTANAS = [
@@ -510,14 +510,15 @@ export default {
       },
 
       async integraciones() {
-        const s = configSifen(ctx);
+        const s = { ...configSifen(ctx), token: "" };
         const editable = ctx.puede("configurar");
+        const hayToken = Boolean(ctx.puede("sifen") && (await tokenPuente(ctx, { fresco: true })));
         const campos = [
           { tipo: "titulo", etiqueta: "Facturación electrónica · SIFEN / e-Kuatia (DNIT)" },
           { nombre: "modo", etiqueta: "Conexión", tipo: "select", opciones: [{ value: "ninguno", label: "Sin conexión (importar XML, CDC y QR a mano)" }, { value: "puente", label: "Puente SIFEN propio (consulta y emisión automáticas)" }] },
           { nombre: "ambiente", etiqueta: "Ambiente", tipo: "select", opciones: [{ value: "test", label: "Pruebas (test)" }, { value: "prod", label: "Producción" }] },
           { nombre: "urlPuente", etiqueta: "Dirección del puente", ancho: 2, placeholder: "http://localhost:8787 o https://tu-servidor" },
-          { nombre: "token", etiqueta: "Token de acceso al puente", tipo: "password", ancho: 2, ayuda: "El mismo valor que TOKEN en la configuración del puente." },
+          { nombre: "token", etiqueta: "Token de acceso al puente", tipo: "password", ancho: 2, placeholder: hayToken ? "•••••• guardado (dejalo vacío para no cambiarlo)" : "", ayuda: "El mismo valor que TOKEN en la configuración del puente. Se guarda aparte y sólo lo leen los usuarios con permiso de SIFEN." },
           { nombre: "urlConsultaPublica", etiqueta: "Consulta pública e-Kuatia", ancho: 2 },
         ];
         zona.innerHTML = `
@@ -533,9 +534,15 @@ export default {
         const form = zona.querySelector("form");
         conectarCampos(form);
         form.addEventListener("submit", (e) => e.preventDefault());
+        async function guardarIntegracion() {
+          const { token, ...resto } = leerCampos(form, campos);
+          const nuevoToken = token || configSifen(ctx).token; // también mueve un token guardado con la versión anterior
+          if (nuevoToken) await guardarTokenPuente(ctx, nuevoToken);
+          await ctx.guardarConfigGeneral({ sifen: { ...configSifen(ctx), ...resto, token: "" } });
+        }
         form.querySelector('[data-accion="guardar"]')?.addEventListener("click", async () => {
           try {
-            await ctx.guardarConfigGeneral({ sifen: { ...configSifen(ctx), ...leerCampos(form, campos) } });
+            await guardarIntegracion();
             toast("Integración guardada.");
           } catch (e) {
             toast(e, "error");
@@ -545,7 +552,7 @@ export default {
           const res = form.querySelector("[data-res]");
           res.innerHTML = cargando("Probando…");
           try {
-            await ctx.guardarConfigGeneral({ sifen: { ...configSifen(ctx), ...leerCampos(form, campos) } });
+            await guardarIntegracion();
             const r = await puenteSifen.estado(ctx);
             res.innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>Puente en línea · ambiente ${esc(r.ambiente || "")} · ${esc((r.empresas || []).length)} empresa(s) con certificado configurado.</span></div>`;
           } catch (e) {
@@ -729,11 +736,11 @@ export default {
             const { id, ...g } = datos.config.general;
             await ctx.db.reemplazarDoc("config/general", g);
           }
-          for (const [col, lista] of Object.entries(datos.globales || {})) if (lista?.length) await ctx.db.guardarLote(col, lista);
+          for (const [col, lista] of Object.entries(datos.globales || {})) if (lista?.length) await ctx.db.guardarLote(col, lista, { conservarSellos: true });
           for (const { empresa, colecciones } of datos.empresas) {
             const { id, ...e } = empresa;
-            await ctx.db.guardarLote("empresas", [{ id, ...e }]);
-            for (const [col, lista] of Object.entries(colecciones || {})) if (lista.length) await ctx.db.guardarLote(`empresas/${id}/${col}`, lista);
+            await ctx.db.guardarLote("empresas", [{ id, ...e }], { conservarSellos: true });
+            for (const [col, lista] of Object.entries(colecciones || {})) if (lista.length) await ctx.db.guardarLote(`empresas/${id}/${col}`, lista, { conservarSellos: true });
           }
           toast("Respaldo restaurado. Recargando…");
           setTimeout(() => location.reload(), 1200);
