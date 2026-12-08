@@ -97,7 +97,7 @@ export default {
           { nombre: "prorrateoPrimerAnio", tipo: "checkbox", textoCheck: "Prorratear depreciación por meses el primer año" },
           { tipo: "titulo", etiqueta: "Cuentas contables para asientos automáticos" },
           ...CUENTAS_PARAM.map(([k, label]) => ({ nombre: `cuenta_${k}`, etiqueta: label, tipo: "select", opciones: optsCuentas, vacio: "— Sin asignar —" })),
-          { tipo: "titulo", etiqueta: "Prefijos de grupos del plan (para estados contables)" },
+          { tipo: "titulo", etiqueta: "Grupos del plan para estados contables (separá varios con coma, ej.: 5,10,11)" },
           { nombre: "pre_activo", etiqueta: "Activo" },
           { nombre: "pre_pasivo", etiqueta: "Pasivo" },
           { nombre: "pre_patrimonio", etiqueta: "Patrimonio neto" },

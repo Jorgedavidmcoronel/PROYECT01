@@ -1,6 +1,6 @@
 import { encabezado, boton, kpis, renderTabla, insignia, toast, cargando, icon, opciones, estadoVacio } from "../ui.js";
 import { esc, fmtNum, fmtGs, fmtFecha, fmtFechaHora, fmtPeriodo, sumBy, toCSV, descargarCSV, descargar, crearZip, validarNroComprobante, validarTimbrado, compararCuentas, sumarMeses } from "../utils.js";
-import { signoComprobante, balanceSumasSaldos, movimientosPorCuenta } from "../contabilidad.js";
+import { signoComprobante, balanceSumasSaldos, movimientosPorCuenta, listaPrefijos, grupoDe } from "../contabilidad.js";
 import { cargarComprobantesPeriodo } from "./comprobantes.js";
 
 const PESTANAS = [
@@ -300,12 +300,15 @@ export default {
       async resultados() {
         const filas = balanceSumasSaldos(cuentas, await asientosRango(), ctx.params);
         const p = ctx.params.prefijos;
-        const de = (pref) => filas.filter((f) => String(f.cuenta).split(".")[0] === pref && (f.debe || f.haber));
+        const de = (pref) => {
+          const grupos = listaPrefijos(pref);
+          return filas.filter((f) => grupos.includes(grupoDe(f.cuenta)) && (f.debe || f.haber));
+        };
         const ingresos = de(p.ingresos).map((f) => ({ ...f, importe: f.haber - f.debe }));
         const egresos = de(p.egresos).map((f) => ({ ...f, importe: f.debe - f.haber }));
-        const totI = ingresos.find((f) => f.nivel === 1)?.importe || 0;
-        const totE = egresos.find((f) => f.nivel === 1)?.importe || 0;
-        const bloque = (titulo, lista) => `<tr class="fila-grupo"><td colspan="2">${esc(titulo)}</td></tr>${lista.filter((f) => f.nivel > 1).map((f) => `<tr><td><span class="cuenta-nivel" style="--nivel:${f.nivel - 2}">${f.asentable ? "" : "<strong>"}${esc(f.cuenta)} · ${esc(f.descripcion)}${f.asentable ? "" : "</strong>"}</span></td><td class="der num">${fmtNum(f.importe)}</td></tr>`).join("")}`;
+        const totI = sumBy(ingresos.filter((f) => f.nivel === 1), "importe");
+        const totE = sumBy(egresos.filter((f) => f.nivel === 1), "importe");
+        const bloque = (titulo, lista) => `<tr class="fila-grupo"><td colspan="2">${esc(titulo)}</td></tr>${lista.map((f) => `<tr><td><span class="cuenta-nivel" style="--nivel:${f.nivel - 1}">${f.asentable ? "" : "<strong>"}${esc(f.cuenta)} · ${esc(f.descripcion)}${f.asentable ? "" : "</strong>"}</span></td><td class="der num">${fmtNum(f.importe)}</td></tr>`).join("")}`;
         zona.innerHTML = `${selectorRango()}
           ${kpis([
             { titulo: "Ingresos", valor: fmtGs(totI), icono: "up", tono: "ok" },
@@ -330,17 +333,15 @@ export default {
       async general() {
         const filas = balanceSumasSaldos(cuentas, await asientosRango(), ctx.params);
         const p = ctx.params.prefijos;
-        const total = (pref, sentido) => {
-          const f = filas.find((x) => x.cuenta === pref);
-          return f ? (sentido === "d" ? f.debe - f.haber : f.haber - f.debe) : 0;
-        };
+        const total = (pref, sentido) =>
+          sumBy(filas.filter((x) => x.nivel === 1 && listaPrefijos(pref).includes(x.cuenta)), (f) => (sentido === "d" ? f.debe - f.haber : f.haber - f.debe));
         const activo = total(p.activo, "d");
         const pasivo = total(p.pasivo, "a");
         const patrimonio = total(p.patrimonio, "a");
         const resultado = total(p.ingresos, "a") - total(p.egresos, "d");
         const grupo = (pref, sentido) =>
           filas
-            .filter((f) => String(f.cuenta).split(".")[0] === pref && f.nivel > 1 && f.nivel <= 3 && (f.debe || f.haber))
+            .filter((f) => listaPrefijos(pref).includes(grupoDe(f.cuenta)) && f.nivel > 1 && f.nivel <= 3 && (f.debe || f.haber))
             .map((f) => `<tr><td><span class="cuenta-nivel" style="--nivel:${f.nivel - 2}">${f.nivel === 2 ? "<strong>" : ""}${esc(f.descripcion)}${f.nivel === 2 ? "</strong>" : ""}</span></td><td class="der num">${fmtNum(sentido === "d" ? f.debe - f.haber : f.haber - f.debe)}</td></tr>`)
             .join("");
         zona.innerHTML = `${selectorRango()}
