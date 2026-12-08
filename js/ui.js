@@ -45,6 +45,16 @@ const ICONOS = {
   key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
   layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86Z"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+  check2: '<path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/>',
+  bolt: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
 };
 
 export function icon(nombre, clase = "") {
@@ -139,6 +149,32 @@ export function confirmar(mensaje, { titulo = "Confirmar", textoOk = "Aceptar", 
         { texto: textoOk, clase: peligro ? "btn-peligro" : "btn-primario", onClick: () => { resuelto = true; resolve(true); } },
       ],
       alCerrar: () => { if (!resuelto) resolve(false); },
+    });
+  });
+}
+
+// Pide confirmación y un motivo opcional. Devuelve el motivo ("" si no se escribió) o null si se canceló.
+export function pedirMotivo(mensaje, { titulo = "Enviar a la papelera", textoOk = "Eliminar", obligatorio = false } = {}) {
+  return new Promise((resolve) => {
+    let listo = false;
+    abrirModal({
+      titulo,
+      ancho: "sm",
+      contenido: `<p class="confirm-texto">${esc(mensaje)}</p><div class="campo"><label for="motivo-baja">Motivo${obligatorio ? ' <span class="req">*</span>' : " (opcional)"}</label><input id="motivo-baja" type="text" maxlength="200" placeholder="Ej.: cargado por duplicado"></div>`,
+      acciones: [
+        { texto: "Cancelar" },
+        {
+          texto: textoOk,
+          clase: "btn-peligro",
+          onClick: ({ cuerpo }) => {
+            const m = cuerpo.querySelector("#motivo-baja").value.trim();
+            if (obligatorio && !m) throw new Error("Escribí el motivo.");
+            listo = true;
+            resolve(m);
+          },
+        },
+      ],
+      alCerrar: () => { if (!listo) resolve(null); },
     });
   });
 }
@@ -363,13 +399,28 @@ export function renderTabla(contenedor, { columnas, filas = [], acciones = [], b
     }, 120)
   );
   pintar();
-  return {
+  const api = {
     setFilas(nuevas) {
       datos = nuevas;
       pintar();
     },
     filtrados,
+    // Tabla completa (todas las filas filtradas, sin botones) para imprimir.
+    htmlImpresion() {
+      const lista = filtrados();
+      const cab = `<tr>${columnas.map((c) => `<th class="${c.alinear === "der" ? "der" : ""}">${esc(c.titulo)}</th>`).join("")}</tr>`;
+      const cuerpo = lista.length
+        ? lista.map((f) => `<tr class="${filaClase ? filaClase(f) : ""}">${columnas.map((c) => { const v = valorDe(c, f); return `<td class="${c.alinear === "der" ? "der num" : ""} ${c.clase || ""}">${(c.formato ? c.formato(v, f) : esc(v)) ?? ""}</td>`; }).join("")}</tr>`).join("")
+        : `<tr><td colspan="${columnas.length}" class="vacio">${esc(vacio)}</td></tr>`;
+      const pie = totales && lista.length
+        ? `<tfoot><tr>${columnas.map((c, i) => { if (!c.total) return `<td>${i === 0 ? "Totales" : ""}</td>`; const t = sumBy(lista, (f) => valorDe(c, f)); return `<td class="der num">${c.formato ? c.formato(t, null) : fmtNum(t)}</td>`; }).join("")}</tr></tfoot>`
+        : "";
+      return `<table class="tabla"><thead>${cab}</thead><tbody>${cuerpo}</tbody>${pie}</table>`;
+    },
   };
+  const wrap = contenedor.querySelector(".tabla-wrap");
+  if (wrap) wrap._tabla = api;
+  return api;
 }
 
 export function kpis(lista) {
@@ -444,8 +495,9 @@ export function abrirFormulario({ titulo, campos, valores = {}, ancho = "md", al
 }
 
 export function vistaABM(contenedor, ctx, cfg) {
-  const { titulo, subtitulo = "", ruta, campos, columnas, ordenar, normalizarAntes, despues, accionesExtra = "", alAccion, filtro, antesDeEliminar, anchoModal = "md", tituloRegistro = "registro" } = cfg;
-  contenedor.innerHTML = `${encabezado(titulo, subtitulo, `${accionesExtra}${boton("Nuevo", { icono: "plus", clase: "btn-primario", accion: "nuevo" })}`)}<div class="card" data-tabla>${cargando()}</div>`;
+  const { titulo, subtitulo = "", ruta, campos, columnas, ordenar, normalizarAntes, despues, accionesExtra = "", alAccion, filtro, antesDeEliminar, anchoModal = "md", tituloRegistro = "registro", validarDuplicado, permisoCrear = "crear", permisoEditar = "editar", imprimible = true, tipoImpresion = "listado", extraForm, alMontarForm } = cfg;
+  const puede = (p) => (ctx.puede ? ctx.puede(p) : true);
+  contenedor.innerHTML = `${encabezado(titulo, subtitulo, `${accionesExtra}${imprimible && puede("imprimir") ? boton("Imprimir", { icono: "printer", accion: "imprimir-lista" }) : ""}${puede(permisoCrear) ? boton("Nuevo", { icono: "plus", clase: "btn-primario", accion: "nuevo" }) : ""}`)}<div class="card" data-tabla>${cargando()}</div>`;
   let tabla;
   let filas = [];
   const cargar = async () => {
@@ -457,10 +509,10 @@ export function vistaABM(contenedor, ctx, cfg) {
         columnas,
         filas,
         acciones: [
-          { icono: "edit", titulo: "Editar", onClick: (f) => editar(f) },
-          { icono: "trash", titulo: "Eliminar", peligro: true, onClick: (f) => eliminar(f) },
+          ...(puede(permisoEditar) ? [{ icono: "edit", titulo: "Editar", onClick: (f) => editar(f) }] : []),
+          ...(puede("eliminar") ? [{ icono: "trash", titulo: "Eliminar (a la papelera)", peligro: true, onClick: (f) => eliminar(f) }] : []),
         ],
-        alClick: (f) => editar(f),
+        alClick: (f) => (puede(permisoEditar) ? editar(f) : null),
       });
     } else tabla.setFilas(filas);
   };
@@ -471,8 +523,14 @@ export function vistaABM(contenedor, ctx, cfg) {
       campos: camposVista,
       valores: fila || {},
       ancho: anchoModal,
-      alGuardar: async (datos) => {
-        const final = normalizarAntes ? await normalizarAntes(datos, fila, filas) : datos;
+      extra: extraForm ? extraForm(fila) : "",
+      alMontar: alMontarForm ? (form, modal) => alMontarForm(form, fila, modal) : undefined,
+      alGuardar: async (datos, form) => {
+        const final = normalizarAntes ? await normalizarAntes(datos, fila, filas, form) : datos;
+        if (validarDuplicado) {
+          const msg = await validarDuplicado(final, fila, filas);
+          if (msg) throw new Error(msg);
+        }
         const id = await ctx.db.guardar(ruta(), final, fila?.id);
         await despues?.({ ...final, id }, fila);
         toast("Guardado correctamente.");
@@ -486,14 +544,19 @@ export function vistaABM(contenedor, ctx, cfg) {
       if (msg === true) return;
       if (msg) return toast(msg, "aviso", 6000);
     }
-    if (!(await confirmar(`¿Eliminar este ${tituloRegistro}? Esta acción no se puede deshacer.`, { peligro: true, textoOk: "Eliminar" }))) return;
-    await ctx.db.eliminar(ruta(), fila.id, fila.razonSocial || fila.nombre || fila.descripcion || "");
-    toast("Registro eliminado.");
+    const motivo = await pedirMotivo(`¿Enviar este ${tituloRegistro} a la papelera? Un usuario autorizado puede restaurarlo; sólo un administrador puede borrarlo definitivamente.`);
+    if (motivo === null) return;
+    await ctx.db.eliminar(ruta(), fila.id, fila.razonSocial || fila.nombre || fila.descripcion || "", motivo);
+    toast("Registro enviado a la papelera.");
     await cargar();
   };
-  contenedor.querySelector('[data-accion="nuevo"]').addEventListener("click", () => editar());
+  contenedor.querySelector('[data-accion="nuevo"]')?.addEventListener("click", () => editar());
+  contenedor.querySelector('[data-accion="imprimir-lista"]')?.addEventListener("click", async () => {
+    const { imprimirVista } = await import("./imprimir.js");
+    imprimirVista(ctx, contenedor, { titulo, tipo: tipoImpresion });
+  });
   contenedor.querySelectorAll(".vista-acciones [data-accion]").forEach((b) => {
-    if (b.dataset.accion !== "nuevo") b.addEventListener("click", () => alAccion?.(b.dataset.accion, { recargar: cargar, filas: () => filas }));
+    if (b.dataset.accion !== "nuevo" && b.dataset.accion !== "imprimir-lista") b.addEventListener("click", () => alAccion?.(b.dataset.accion, { recargar: cargar, filas: () => filas }));
   });
   cargar().catch((e) => {
     contenedor.querySelector("[data-tabla]").innerHTML = estadoVacio("No se pudo cargar", traducirError(e));

@@ -1,4 +1,4 @@
-import { APP, CONFIG_GENERAL_DEFECTO, PARAMETROS_DEFECTO, APARIENCIA_DEFECTO } from "./config.js";
+import { APP, CONFIG_GENERAL_DEFECTO, PARAMETROS_DEFECTO, APARIENCIA_DEFECTO, ROLES_DEFECTO, PERMISOS } from "./config.js";
 import { obtenerConfigFirebase, guardarConfigFirebase, iniciarFirebase } from "./firebase-config.js";
 import { crearAuth, traducirError } from "./auth.js";
 import { db } from "./db.js";
@@ -22,7 +22,10 @@ const RUTAS = {
   timbrados: { titulo: "Timbrados", icono: "ticket", modulo: () => import("./modules/timbrados.js"), empresa: true },
   reportes: { titulo: "Reportes", icono: "chart", modulo: () => import("./modules/reportes.js"), empresa: true },
   asistente: { titulo: "Asistente IA", icono: "sparkles", modulo: () => import("./modules/asistente.js"), empresa: true },
+  control: { titulo: "Control de datos", icono: "check2", modulo: () => import("./modules/control.js"), empresa: true },
   empresas: { titulo: "Empresas", icono: "building", modulo: () => import("./modules/empresas.js"), empresa: false },
+  responsables: { titulo: "Responsables y firmas", icono: "pen", modulo: () => import("./modules/responsables.js"), empresa: false },
+  papelera: { titulo: "Papelera", icono: "trash", modulo: () => import("./modules/papelera.js"), empresa: false, permiso: ["eliminar", "restaurar", "purgar"] },
   configuracion: { titulo: "Configuración", icono: "settings", modulo: () => import("./modules/configuracion.js"), empresa: false },
 };
 
@@ -31,8 +34,8 @@ const MENU = [
   { grupo: "Operaciones", rutas: ["compras", "ventas", "saldos"] },
   { grupo: "Contabilidad", rutas: ["cuentas", "asientos", "activos"] },
   { grupo: "Registros", rutas: ["personas", "timbrados"] },
-  { grupo: "Análisis", rutas: ["reportes", "asistente"] },
-  { grupo: "Sistema", rutas: ["empresas", "configuracion"] },
+  { grupo: "Análisis", rutas: ["reportes", "control", "asistente"] },
+  { grupo: "Sistema", rutas: ["empresas", "responsables", "configuracion", "papelera"] },
 ];
 
 const estado = {
@@ -42,6 +45,10 @@ const estado = {
   usuario: null,
   esAdmin: false,
   acceso: null,
+  miAcceso: null,
+  rol: "consulta",
+  roles: structuredClone(ROLES_DEFECTO),
+  permisos: {},
   config: structuredClone(CONFIG_GENERAL_DEFECTO),
   empresas: [],
   empresa: null,
@@ -91,6 +98,14 @@ const ctx = {
   get params() { return parametrosDe(estado.empresa); },
   get usuario() { return estado.usuario; },
   get esAdmin() { return estado.esAdmin; },
+  get rol() { return estado.rol; },
+  puede(permiso) {
+    return estado.esAdmin || Boolean(estado.permisos[permiso]);
+  },
+  puedeVerEmpresa(id) {
+    const lista = estado.miAcceso?.empresas;
+    return estado.esAdmin || !Array.isArray(lista) || !lista.length || lista.includes("*") || lista.includes(id);
+  },
   rutaEmpresa(coleccion) {
     if (!estado.empresa) throw new Error("Seleccioná una empresa.");
     return `empresas/${estado.empresa.id}/${coleccion}`;
@@ -99,7 +114,11 @@ const ctx = {
     location.hash = `#/${ruta}`;
   },
   async recargarEmpresas(seleccionarId) {
-    estado.empresas = (await db.listar("empresas", { fresco: true })).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
+    const permitidas = estado.miAcceso?.empresas;
+    let lista;
+    if (estado.esAdmin || !Array.isArray(permitidas) || !permitidas.length || permitidas.includes("*")) lista = await db.listar("empresas", { fresco: true });
+    else lista = (await Promise.all(permitidas.map((id) => db.obtener("empresas", id).catch(() => null)))).filter((e) => e && !e.eliminado);
+    estado.empresas = lista.sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
     const id = seleccionarId || estado.empresa?.id || localStorage.getItem(CLAVE_EMPRESA);
     estado.empresa = estado.empresas.find((e) => e.id === id) || estado.empresas.find((e) => e.activo !== false) || estado.empresas[0] || null;
     if (estado.empresa) localStorage.setItem(CLAVE_EMPRESA, estado.empresa.id);
@@ -222,7 +241,40 @@ async function cargarSesion() {
     return pantallaNoAutorizado(traducirError(e));
   }
   const email = estado.usuario.email;
-  estado.esAdmin = estado.modo === "local" || !estado.acceso || (estado.acceso.admins || []).map((x) => x.toLowerCase()).includes(email);
+  if (estado.modo === "local") {
+    estado.rol = "admin";
+  } else {
+    // 1) Ficha de acceso individual (accesos/{correo}) con rol y empresas; 2) listas antiguas de config/acceso.
+    try {
+      estado.miAcceso = await db.leerDoc(`accesos/${email}`);
+    } catch {
+      estado.miAcceso = null;
+    }
+    const legado = estado.acceso || {};
+    const enLista = (l) => (l || []).map((x) => String(x).toLowerCase()).includes(email);
+    if (estado.miAcceso) {
+      if (estado.miAcceso.activo === false) return pantallaNoAutorizado("Tu acceso está desactivado.");
+      estado.rol = estado.miAcceso.rol || "consulta";
+    } else if (!estado.acceso || enLista(legado.admins)) estado.rol = "admin";
+    else if (enLista(legado.emails)) estado.rol = "contador";
+    else estado.rol = "admin"; // las reglas de Firestore ya lo dejaron pasar: es el administrador fijo
+    if (estado.miAcceso) db.escribirDoc(`accesos/${email}`, { ultimoIngreso: new Date().toISOString(), nombre: estado.usuario.nombre || "" }).catch(() => {});
+  }
+  try {
+    const roles = await db.leerDoc("config/roles");
+    if (roles?.roles) for (const [k, v] of Object.entries(roles.roles)) estado.roles[k] = { ...(estado.roles[k] || {}), ...v };
+  } catch {
+    /* sin roles personalizados */
+  }
+  estado.esAdmin = estado.rol === "admin";
+  estado.permisos = estado.esAdmin ? Object.fromEntries(PERMISOS.map((x) => [x.id, true])) : { ...(estado.roles[estado.rol]?.permisos || { ver: true }) };
+  db.setPermisos((accion, ruta) => {
+    if (estado.esAdmin) return true;
+    if (/^(profesionales|imagenes)(\/|$)/.test(ruta) && (accion === "crear" || accion === "editar")) return ctx.puede("responsables") || ctx.puede("empresas");
+    if (ruta === "empresas" && (accion === "crear" || accion === "editar")) return ctx.puede("empresas") || ctx.puede("configurar");
+    if (/\/(conceptos|sucursales|centros|cuentas)$/.test(ruta) && accion !== "eliminar") return ctx.puede("configurar") || ctx.puede(accion);
+    return ctx.puede(accion);
+  });
   try {
     const general = await db.leerDoc("config/general");
     estado.config = fusionar(structuredClone(CONFIG_GENERAL_DEFECTO), general || {});
@@ -238,10 +290,16 @@ async function cargarSesion() {
   }
   pintarShell();
   window.onhashchange = enrutar;
-  if (!location.hash || !RUTAS[location.hash.replace("#/", "").split("?")[0]]) {
+  if (!location.hash || !rutaPermitida(location.hash.replace("#/", "").split("?")[0])) {
     history.replaceState(null, "", estado.empresas.length ? "#/inicio" : "#/empresas");
   }
   enrutar();
+}
+
+function rutaPermitida(nombre) {
+  const r = RUTAS[nombre];
+  if (!r) return false;
+  return !r.permiso || r.permiso.some((p) => ctx.puede(p));
 }
 
 function pintarShell() {
@@ -258,7 +316,7 @@ function pintarShell() {
           ${MENU.map((g) => `
             <div class="nav-grupo">
               <span class="nav-titulo">${esc(g.grupo)}</span>
-              ${g.rutas.map((r) => `<a href="#/${r}" class="nav-item" data-ruta="${r}">${icon(RUTAS[r].icono)}<span>${esc(RUTAS[r].titulo)}</span></a>`).join("")}
+              ${g.rutas.filter(rutaPermitida).map((r) => `<a href="#/${r}" class="nav-item" data-ruta="${r}">${icon(RUTAS[r].icono)}<span>${esc(RUTAS[r].titulo)}</span></a>`).join("")}
             </div>`).join("")}
         </nav>
         <div class="sidebar-pie">
@@ -280,6 +338,7 @@ function pintarShell() {
             <button class="btn-icon" id="per-sig" title="Mes siguiente">›</button>
           </div>
           <div class="topbar-espacio"></div>
+          <button class="btn-icon" id="btn-imprimir" title="Imprimir esta pantalla">${icon("printer")}</button>
           <button class="btn-icon" id="btn-tema" title="Cambiar tema">${icon(document.documentElement.dataset.tema === "oscuro" ? "sun" : "moon")}</button>
           <div class="usuario" id="usuario">
             <button class="usuario-btn" id="btn-usuario">
@@ -287,7 +346,7 @@ function pintarShell() {
               <span class="usuario-nombre">${esc(u.nombre)}</span>
             </button>
             <div class="usuario-menu" id="menu-usuario">
-              <div class="usuario-datos"><strong>${esc(u.nombre)}</strong><span>${esc(u.email)}</span>${estado.esAdmin ? '<span class="insignia insignia-acento">Administrador</span>' : ""}</div>
+              <div class="usuario-datos"><strong>${esc(u.nombre)}</strong><span>${esc(u.email)}</span><span class="insignia insignia-acento">${esc(estado.roles[estado.rol]?.nombre || estado.rol)}</span></div>
               <a href="#/configuracion" class="menu-item">${icon("settings")}<span>Configuración</span></a>
               <button class="menu-item" id="btn-salir">${icon("logout")}<span>Cerrar sesión</span></button>
             </div>
@@ -316,6 +375,14 @@ function pintarShell() {
   raiz.querySelector("#sel-periodo").addEventListener("change", (e) => e.target.value && cambiarPeriodo(e.target.value));
   raiz.querySelector("#per-ant").addEventListener("click", () => cambiarPeriodo(sumarMeses(estado.periodo, -1)));
   raiz.querySelector("#per-sig").addEventListener("click", () => cambiarPeriodo(sumarMeses(estado.periodo, 1)));
+  raiz.querySelector("#btn-imprimir").addEventListener("click", async () => {
+    const nombre = location.hash.replace(/^#\//, "").split("?")[0] || "inicio";
+    const vista = document.getElementById("vista");
+    const { imprimirVista } = await import("./imprimir.js");
+    const titulo = vista.querySelector(".vista-encabezado h1")?.textContent || RUTAS[nombre]?.titulo || "";
+    const sub = vista.querySelector(".tab.activo span")?.textContent || "";
+    imprimirVista(ctx_getters(), vista, { titulo: sub ? `${titulo} · ${sub}` : titulo, subtitulo: estado.empresa ? `Periodo ${estado.periodo}` : "", tipo: nombre === "reportes" ? "reporte" : ["asientos", "compras", "ventas"].includes(nombre) ? "libro" : "listado" });
+  });
   raiz.querySelector("#btn-tema").addEventListener("click", (e) => {
     const oscuro = document.documentElement.dataset.tema === "oscuro";
     ctx.setApariencia({ tema: oscuro ? "claro" : "oscuro" });
@@ -348,7 +415,7 @@ function cambiarPeriodo(p) {
 let tokenRuta = 0;
 async function enrutar() {
   const nombre = location.hash.replace(/^#\//, "").split("?")[0] || "inicio";
-  const ruta = RUTAS[nombre] || RUTAS.inicio;
+  const ruta = rutaPermitida(nombre) ? RUTAS[nombre] : RUTAS.inicio;
   const vista = document.getElementById("vista");
   if (!vista) return;
   document.querySelectorAll(".nav-item").forEach((a) => a.classList.toggle("activo", a.dataset.ruta === nombre));
@@ -381,6 +448,9 @@ function ctx_getters() {
     get params() { return parametrosDe(estado.empresa); },
     usuario: estado.usuario,
     esAdmin: estado.esAdmin,
+    rol: estado.rol,
+    puede: ctx.puede,
+    puedeVerEmpresa: ctx.puedeVerEmpresa,
     rutaEmpresa: ctx.rutaEmpresa,
     navegar: ctx.navegar,
     recargarEmpresas: ctx.recargarEmpresas,

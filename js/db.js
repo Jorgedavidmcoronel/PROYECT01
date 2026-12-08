@@ -6,6 +6,9 @@ const TTL_CACHE = 60_000;
 let adaptador = null;
 let usuario = null;
 let auditar = () => false;
+let permiso = () => true;
+// Colecciones donde "eliminar" es lógico (va a la papelera). El resto (config, imágenes de sistema) se borra directo.
+const SIN_PAPELERA = /^(config|usuarios|accesos|imagenes)(\/|$)|\/auditoria$/;
 const cache = new Map();
 
 function separarRutaDoc(rutaDoc) {
@@ -162,6 +165,13 @@ async function registrarAuditoria(ruta, id, operacion, resumen) {
   }
 }
 
+function exigir(accion, ruta) {
+  if (!permiso(accion, ruta)) {
+    const nombres = { crear: "cargar registros", editar: "modificar registros", eliminar: "eliminar registros", purgar: "borrar definitivamente", restaurar: "restaurar registros" };
+    throw new Error(`Tu usuario no tiene permiso para ${nombres[accion] || accion}.`);
+  }
+}
+
 function resumenDoc(doc) {
   if (!doc) return "";
   return String(doc.razonSocial || doc.nombre || doc.descripcion || doc.numeroComprobante || doc.numero || doc.cuenta || "").slice(0, 120);
@@ -185,6 +195,11 @@ export const db = {
     auditar = fn;
   },
 
+  // fn(accion, ruta) => boolean. Lo define app.js según el rol del usuario.
+  setPermisos(fn) {
+    permiso = fn;
+  },
+
   limpiarCache() {
     cache.clear();
   },
@@ -192,9 +207,15 @@ export const db = {
   async listar(ruta, opciones = {}) {
     const clave = `${ruta}?${JSON.stringify(opciones.donde || [])}`;
     const hit = cache.get(clave);
-    if (hit && Date.now() - hit.ts < TTL_CACHE && !opciones.fresco) return hit.datos.map((d) => ({ ...d }));
-    const datos = await adaptador.listar(ruta, opciones);
-    cache.set(clave, { ts: Date.now(), datos });
+    let datos;
+    if (hit && Date.now() - hit.ts < TTL_CACHE && !opciones.fresco) datos = hit.datos;
+    else {
+      datos = await adaptador.listar(ruta, opciones);
+      cache.set(clave, { ts: Date.now(), datos });
+    }
+    // Los registros eliminados lógicamente sólo se ven en la papelera.
+    if (opciones.soloEliminados) datos = datos.filter((d) => d.eliminado === true);
+    else if (!opciones.incluirEliminados) datos = datos.filter((d) => d.eliminado !== true);
     return datos.map((d) => ({ ...d }));
   },
 
@@ -209,22 +230,44 @@ export const db = {
     if (id) {
       const existente = await adaptador.obtener(ruta, id);
       if (existente) {
+        exigir("editar", ruta);
+        if (existente.eliminado && doc.eliminado === undefined) Object.assign(doc, { eliminado: false });
         await adaptador.actualizar(ruta, id, { ...doc, ...marcaModificacion() });
         invalidar(ruta);
         await registrarAuditoria(ruta, id, "modificación", resumenDoc(doc));
         return id;
       }
     }
+    exigir("crear", ruta);
     finalId = await adaptador.crear(ruta, { ...doc, ...marcaAlta() }, id || undefined);
     invalidar(ruta);
     await registrarAuditoria(ruta, finalId, "alta", resumenDoc(doc));
     return finalId;
   },
 
-  async eliminar(ruta, id, resumen = "") {
+  // Eliminación lógica: el registro queda marcado y se puede restaurar desde la papelera.
+  async eliminar(ruta, id, resumen = "", motivo = "") {
+    if (SIN_PAPELERA.test(ruta)) return this.purgar(ruta, id, resumen);
+    exigir("eliminar", ruta);
+    const ahora = new Date().toISOString();
+    await adaptador.actualizar(ruta, id, { eliminado: true, eliminadoEn: ahora, eliminadoPor: usuario?.email || "", motivoEliminacion: motivo || "", resumenEliminado: resumen || "", ...marcaModificacion() });
+    invalidar(ruta);
+    await registrarAuditoria(ruta, id, "baja", `${resumen}${motivo ? ` · motivo: ${motivo}` : ""}`);
+  },
+
+  async restaurar(ruta, id, resumen = "") {
+    exigir("restaurar", ruta);
+    await adaptador.actualizar(ruta, id, { eliminado: false, eliminadoEn: "", eliminadoPor: "", motivoEliminacion: "", ...marcaModificacion() });
+    invalidar(ruta);
+    await registrarAuditoria(ruta, id, "restauración", resumen);
+  },
+
+  // Borrado físico: sólo administradores (también lo exigen las reglas de Firestore).
+  async purgar(ruta, id, resumen = "") {
+    if (!SIN_PAPELERA.test(ruta)) exigir("purgar", ruta);
     await adaptador.eliminar(ruta, id);
     invalidar(ruta);
-    await registrarAuditoria(ruta, id, "baja", resumen);
+    await registrarAuditoria(ruta, id, "borrado definitivo", resumen);
   },
 
   async leerDoc(rutaDoc) {
@@ -245,6 +288,7 @@ export const db = {
   },
 
   async guardarLote(ruta, docs) {
+    exigir("crear", ruta);
     const sello = marcaAlta();
     const ops = docs.map((d) => {
       const { id, ...resto } = d;
@@ -256,6 +300,7 @@ export const db = {
   },
 
   async eliminarLote(ruta, ids) {
+    if (!SIN_PAPELERA.test(ruta)) exigir("purgar", ruta);
     await adaptador.lote(ids.map((id) => ({ tipo: "delete", ruta, id })));
     invalidar(ruta);
   },

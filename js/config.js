@@ -1,6 +1,6 @@
 export const APP = {
   nombre: "Contable PY",
-  version: "1.0.0",
+  version: "1.1.0",
   prefijoStorage: "p01",
 };
 
@@ -135,42 +135,202 @@ export const RUBROS_ACTIVO = [
   { value: "OTROS", label: "Otros bienes", vida: 5, cuenta: "1.2.1.05" },
 ];
 
+// Proveedores de IA. "api" indica el formato: gemini, openai (chat/completions) o anthropic.
 export const IA_PROVEEDORES = {
   gemini: {
     nombre: "Google Gemini",
-    modelos: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+    api: "gemini",
+    modelos: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
     endpoint: "https://generativelanguage.googleapis.com/v1beta",
-    ayuda: "Creá tu clave en aistudio.google.com → Get API key.",
+    ayuda: "Creá tu clave gratis en aistudio.google.com → Get API key.",
+    pdf: true,
   },
   openai: {
-    nombre: "OpenAI",
-    modelos: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+    nombre: "OpenAI (ChatGPT)",
+    api: "openai",
+    modelos: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini"],
     endpoint: "https://api.openai.com/v1",
     ayuda: "Creá tu clave en platform.openai.com → API keys.",
+    pdf: false,
   },
   anthropic: {
     nombre: "Anthropic Claude",
+    api: "anthropic",
     modelos: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
     endpoint: "https://api.anthropic.com/v1",
     ayuda: "Creá tu clave en console.anthropic.com → API Keys.",
+    pdf: true,
+  },
+  deepseek: {
+    nombre: "DeepSeek",
+    api: "openai",
+    modelos: ["deepseek-chat", "deepseek-reasoner"],
+    endpoint: "https://api.deepseek.com/v1",
+    ayuda: "Creá tu clave en platform.deepseek.com. No lee imágenes.",
+    pdf: false,
+  },
+  mistral: {
+    nombre: "Mistral AI",
+    api: "openai",
+    modelos: ["mistral-large-latest", "mistral-small-latest", "pixtral-large-latest"],
+    endpoint: "https://api.mistral.ai/v1",
+    ayuda: "Creá tu clave en console.mistral.ai.",
+    pdf: false,
+  },
+  groq: {
+    nombre: "Groq (muy rápido)",
+    api: "openai",
+    modelos: ["llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b"],
+    endpoint: "https://api.groq.com/openai/v1",
+    ayuda: "Creá tu clave en console.groq.com.",
+    pdf: false,
+  },
+  xai: {
+    nombre: "xAI Grok",
+    api: "openai",
+    modelos: ["grok-4", "grok-3-mini"],
+    endpoint: "https://api.x.ai/v1",
+    ayuda: "Creá tu clave en console.x.ai.",
+    pdf: false,
+  },
+  openrouter: {
+    nombre: "OpenRouter (cientos de modelos)",
+    api: "openai",
+    modelos: ["google/gemini-2.5-flash", "anthropic/claude-sonnet-5-5", "openai/gpt-4.1-mini", "meta-llama/llama-3.3-70b-instruct"],
+    endpoint: "https://openrouter.ai/api/v1",
+    ayuda: "Una sola clave para modelos de muchos proveedores: openrouter.ai/keys.",
+    pdf: false,
+  },
+  ollama: {
+    nombre: "Ollama (local, sin internet)",
+    api: "openai",
+    modelos: ["llama3.2", "qwen2.5", "llava"],
+    endpoint: "http://localhost:11434/v1",
+    ayuda: "Corre modelos en tu PC sin clave. Iniciá Ollama con OLLAMA_ORIGINS=* para permitir el navegador.",
+    pdf: false,
+    sinClave: true,
   },
   compatible: {
-    nombre: "Compatible con OpenAI (OpenRouter, Groq, Ollama…)",
+    nombre: "Otro compatible con OpenAI",
+    api: "openai",
     modelos: [],
-    endpoint: "https://openrouter.ai/api/v1",
-    ayuda: "Cualquier servicio con API /chat/completions compatible con OpenAI.",
+    endpoint: "",
+    ayuda: "Cualquier servicio con API /chat/completions compatible con OpenAI (LM Studio, Azure, Together…).",
+    pdf: false,
+    sinClave: true,
   },
 };
 
+// Tareas en las que se usa la IA; cada una puede usar una conexión distinta.
+export const IA_TAREAS = [
+  { id: "asistente", nombre: "Asistente (chat)", ayuda: "Preguntas sobre la empresa, el periodo y la normativa." },
+  { id: "lectura", nombre: "Lectura de comprobantes", ayuda: "Extraer datos de fotos o PDF de facturas. Conviene un modelo con visión." },
+  { id: "clasificar", nombre: "Sugerir concepto y cuenta", ayuda: "Propone concepto, cuenta e imputaciones al cargar comprobantes." },
+  { id: "control", nombre: "Análisis de control", ayuda: "Explica las inconsistencias encontradas y sugiere cómo corregirlas." },
+];
+
 export const IA_DEFECTO = {
-  proveedor: "gemini",
-  modelo: "gemini-2.5-flash",
-  apiKey: "",
-  endpoint: "",
-  temperatura: 0.3,
+  perfiles: [{ id: "principal", nombre: "Principal", proveedor: "gemini", modelo: "gemini-2.5-flash", apiKey: "", endpoint: "", temperatura: 0.3, maxTokens: 4096 }],
+  tareas: { asistente: "principal", lectura: "principal", clasificar: "principal", control: "principal" },
   guardarEn: "navegador",
   instrucciones:
-    "Sos un asistente contable y tributario experto en la normativa de Paraguay (DNIT, IVA, IRE, IRP, RG 90). Respondé en español de Paraguay, de forma clara y concreta, usando guaraníes (Gs.) como moneda. Si los datos no alcanzan para responder, decilo.",
+    "Sos un asistente contable y tributario experto en la normativa de Paraguay (DNIT, IVA, IRE, IRP, RG 90, SIFEN). Respondé en español de Paraguay, de forma clara y concreta, usando guaraníes (Gs.) como moneda. Si los datos no alcanzan para responder, decilo.",
+};
+
+// ---------- Usuarios, roles y permisos ----------
+export const PERMISOS = [
+  { id: "ver", nombre: "Ver datos y reportes" },
+  { id: "crear", nombre: "Cargar registros nuevos" },
+  { id: "editar", nombre: "Modificar registros" },
+  { id: "anular", nombre: "Anular comprobantes" },
+  { id: "eliminar", nombre: "Eliminar (enviar a la papelera)" },
+  { id: "restaurar", nombre: "Restaurar desde la papelera" },
+  { id: "purgar", nombre: "Borrar definitivamente" },
+  { id: "imprimir", nombre: "Imprimir y exportar" },
+  { id: "configurar", nombre: "Parámetros, catálogos e integraciones" },
+  { id: "empresas", nombre: "Crear y editar empresas" },
+  { id: "responsables", nombre: "Responsables, firmas y membrete" },
+  { id: "usuarios", nombre: "Gestionar usuarios y roles" },
+  { id: "sifen", nombre: "Emitir y consultar en SIFEN" },
+];
+
+const TODOS = Object.fromEntries(PERMISOS.map((p) => [p.id, true]));
+export const ROLES_DEFECTO = {
+  admin: { nombre: "Administrador", descripcion: "Todo, incluido borrar definitivamente y gestionar usuarios.", permisos: { ...TODOS } },
+  contador: { nombre: "Contador", descripcion: "Carga, corrige, anula y envía a la papelera. No borra definitivamente.", permisos: { ...TODOS, purgar: false, usuarios: false } },
+  operador: { nombre: "Operador de carga", descripcion: "Carga y corrige comprobantes; no anula ni elimina.", permisos: { ver: true, crear: true, editar: true, imprimir: true } },
+  consulta: { nombre: "Sólo consulta", descripcion: "Ve datos y reportes e imprime. No modifica nada.", permisos: { ver: true, imprimir: true } },
+};
+
+// ---------- Responsables, membrete e impresión ----------
+export const FUNCIONES_RESPONSABLE = [
+  { value: "contador", label: "Contador/a" },
+  { value: "representante", label: "Representante legal" },
+  { value: "auditor", label: "Auditor/a" },
+  { value: "administrador", label: "Administrador/a" },
+  { value: "otro", label: "Otro" },
+];
+
+export const TIPOS_DOCUMENTO_IMPRESION = [
+  { id: "reporte", nombre: "Reportes (IVA, balances, resultados)" },
+  { id: "libro", nombre: "Libros (diario, mayor, compras, ventas)" },
+  { id: "comprobante", nombre: "Ficha de comprobante" },
+  { id: "asiento", nombre: "Asiento contable" },
+  { id: "recibo", nombre: "Recibo de cobro o pago" },
+  { id: "listado", nombre: "Listados (padrón, timbrados, cuentas)" },
+];
+
+export const IMPRESION_DEFECTO = {
+  papel: "A4",
+  orientacion: "vertical",
+  margen: 15,
+  tamanoLetra: 10,
+  mostrarLogoEmpresa: true,
+  mostrarMembreteEstudio: true,
+  mostrarPie: true,
+  mostrarNumeroPagina: true,
+  mostrarFechaImpresion: true,
+  mostrarUsuario: false,
+  mostrarRegistro: true,
+  colorEncabezado: "#334155",
+  firmas: {
+    reporte: ["representante", "contador"],
+    libro: ["representante", "contador"],
+    comprobante: [],
+    asiento: ["contador"],
+    recibo: ["representante"],
+    listado: [],
+  },
+};
+
+export const ESTUDIO_DEFECTO = {
+  nombre: "",
+  ruc: "",
+  dv: "",
+  direccion: "",
+  telefono: "",
+  email: "",
+  web: "",
+  pieTexto: "",
+  logoId: "",
+  pieImagenId: "",
+};
+
+// ---------- Integración SIFEN / e-Kuatia ----------
+export const SIFEN_DEFECTO = {
+  modo: "ninguno", // ninguno | puente
+  ambiente: "test", // test | prod
+  urlPuente: "http://localhost:8787",
+  token: "",
+  urlConsultaPublica: "https://ekuatia.set.gov.py/consultas/",
+};
+
+export const TIPOS_DE_SIFEN = {
+  1: { codigo: "FACTURA", nombre: "Factura electrónica" },
+  4: { codigo: "AUTOFACTURA", nombre: "Autofactura electrónica" },
+  5: { codigo: "NOTA_CREDITO", nombre: "Nota de crédito electrónica" },
+  6: { codigo: "NOTA_DEBITO", nombre: "Nota de débito electrónica" },
+  7: { codigo: "REMISION", nombre: "Nota de remisión electrónica" },
 };
 
 export const APARIENCIA_DEFECTO = {

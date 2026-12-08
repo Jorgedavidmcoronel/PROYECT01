@@ -1,6 +1,21 @@
-import { IA_DEFECTO, IA_PROVEEDORES } from "./config.js";
+import { IA_DEFECTO, IA_PROVEEDORES, IA_TAREAS } from "./config.js";
 
 const CLAVE_LOCAL = "p01:ia";
+
+// Convierte la configuración antigua (un solo proveedor) al formato con conexiones y tareas.
+export function normalizarConfigIA(cruda = {}) {
+  const base = structuredClone(IA_DEFECTO);
+  if (!cruda || typeof cruda !== "object") return base;
+  if (!Array.isArray(cruda.perfiles) && cruda.proveedor) {
+    const perfil = { id: "principal", nombre: "Principal", proveedor: cruda.proveedor, modelo: cruda.modelo, apiKey: cruda.apiKey || "", endpoint: cruda.endpoint || "", temperatura: cruda.temperatura ?? 0.3, maxTokens: 4096 };
+    return { ...base, instrucciones: cruda.instrucciones || base.instrucciones, guardarEn: cruda.guardarEn || "navegador", perfiles: [perfil] };
+  }
+  const cfg = { ...base, ...cruda };
+  if (!cfg.perfiles?.length) cfg.perfiles = base.perfiles;
+  cfg.tareas = { ...base.tareas, ...(cruda.tareas || {}) };
+  for (const t of IA_TAREAS) if (!cfg.perfiles.some((p) => p.id === cfg.tareas[t.id])) cfg.tareas[t.id] = cfg.perfiles[0].id;
+  return cfg;
+}
 
 export async function cargarConfigIA(db, usuario) {
   let local = {};
@@ -12,32 +27,49 @@ export async function cargarConfigIA(db, usuario) {
   if (local.guardarEn === "cuenta" && db.modo === "firebase" && usuario?.uid) {
     try {
       const remoto = await db.leerDoc(`usuarios/${usuario.uid}/privado/ia`);
-      if (remoto) return { ...IA_DEFECTO, ...remoto, guardarEn: "cuenta" };
+      if (remoto) return { ...normalizarConfigIA(remoto), guardarEn: "cuenta" };
     } catch {
       /* si falla la lectura remota se usa la copia local */
     }
   }
-  return { ...IA_DEFECTO, ...local };
+  return normalizarConfigIA(local);
 }
 
 export async function guardarConfigIA(db, usuario, cfg) {
-  const limpio = { ...IA_DEFECTO, ...cfg };
+  const limpio = normalizarConfigIA(cfg);
   if (limpio.guardarEn === "cuenta" && db.modo === "firebase" && usuario?.uid) {
     const { createdAt, updatedAt, createdBy, updatedBy, id, ...doc } = limpio;
     await db.reemplazarDoc(`usuarios/${usuario.uid}/privado/ia`, doc);
-    localStorage.setItem(CLAVE_LOCAL, JSON.stringify({ ...doc, apiKey: "" }));
+    localStorage.setItem(CLAVE_LOCAL, JSON.stringify({ ...doc, perfiles: doc.perfiles.map((p) => ({ ...p, apiKey: "" })) }));
   } else {
     localStorage.setItem(CLAVE_LOCAL, JSON.stringify(limpio));
   }
   return limpio;
 }
 
-export function iaConfigurada(cfg) {
-  return Boolean(cfg?.apiKey || (cfg?.proveedor === "compatible" && cfg?.endpoint));
+// Devuelve la conexión asignada a una tarea, lista para preguntarIA.
+export function perfilPara(cfg, tarea) {
+  const id = cfg.tareas?.[tarea];
+  const perfil = cfg.perfiles.find((p) => p.id === id) || cfg.perfiles[0];
+  return { ...perfil, instrucciones: cfg.instrucciones };
+}
+
+export async function cargarIATarea(db, usuario, tarea) {
+  return perfilPara(await cargarConfigIA(db, usuario), tarea);
+}
+
+export function iaConfigurada(perfil) {
+  if (!perfil?.modelo) return false;
+  const prov = IA_PROVEEDORES[perfil.proveedor];
+  return Boolean(perfil.apiKey || (prov?.sinClave && (perfil.endpoint || prov.endpoint)));
 }
 
 function endpointDe(cfg) {
   return (cfg.endpoint || IA_PROVEEDORES[cfg.proveedor]?.endpoint || "").replace(/\/+$/, "");
+}
+
+function apiDe(cfg) {
+  return IA_PROVEEDORES[cfg.proveedor]?.api || "openai";
 }
 
 async function leerError(resp) {
@@ -49,6 +81,7 @@ async function leerError(resp) {
     detalle = resp.statusText;
   }
   if (resp.status === 401 || resp.status === 403) return `Clave de API inválida o sin permisos (${resp.status}). ${detalle}`;
+  if (resp.status === 404) return `Modelo o dirección no encontrados (404). Revisá el nombre del modelo. ${detalle}`;
   if (resp.status === 429) return `Se alcanzó el límite de uso del proveedor de IA. ${detalle}`;
   return `Error ${resp.status} del proveedor de IA: ${detalle}`;
 }
@@ -56,14 +89,11 @@ async function leerError(resp) {
 async function llamarGemini(cfg, sistema, mensajes, { json }) {
   const contents = mensajes.map((m) => ({
     role: m.rol === "asistente" ? "model" : "user",
-    parts: [
-      ...(m.archivos || []).map((a) => ({ inline_data: { mime_type: a.mime, data: a.base64 } })),
-      { text: m.texto },
-    ],
+    parts: [...(m.archivos || []).map((a) => ({ inline_data: { mime_type: a.mime, data: a.base64 } })), { text: m.texto }],
   }));
   const body = {
     contents,
-    generationConfig: { temperature: Number(cfg.temperatura) || 0, ...(json ? { responseMimeType: "application/json" } : {}) },
+    generationConfig: { temperature: Number(cfg.temperatura) || 0, maxOutputTokens: Number(cfg.maxTokens) || 4096, ...(json ? { responseMimeType: "application/json" } : {}) },
   };
   if (sistema) body.systemInstruction = { parts: [{ text: sistema }] };
   const resp = await fetch(`${endpointDe(cfg)}/models/${encodeURIComponent(cfg.modelo)}:generateContent`, {
@@ -84,25 +114,25 @@ async function llamarOpenAI(cfg, sistema, mensajes, { json }) {
   for (const m of mensajes) {
     const imagenes = (m.archivos || []).filter((a) => a.mime.startsWith("image/"));
     if (m.archivos?.some((a) => !a.mime.startsWith("image/"))) {
-      throw new Error("Este proveedor sólo acepta imágenes. Usá Gemini o Claude para leer PDF.");
+      throw new Error("Esta conexión sólo acepta imágenes. Para leer PDF usá Gemini o Claude (Configuración → Inteligencia artificial → Tareas).");
     }
     messages.push({
       role: m.rol === "asistente" ? "assistant" : "user",
-      content: imagenes.length
-        ? [...imagenes.map((a) => ({ type: "image_url", image_url: { url: `data:${a.mime};base64,${a.base64}` } })), { type: "text", text: m.texto }]
-        : m.texto,
+      content: imagenes.length ? [...imagenes.map((a) => ({ type: "image_url", image_url: { url: `data:${a.mime};base64,${a.base64}` } })), { type: "text", text: m.texto }] : m.texto,
     });
   }
   const headers = { "Content-Type": "application/json" };
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+  const razonador = /^o\d|reasoner/.test(cfg.modelo);
   const resp = await fetch(`${endpointDe(cfg)}/chat/completions`, {
     method: "POST",
     headers,
     body: JSON.stringify({
       model: cfg.modelo,
       messages,
-      temperature: Number(cfg.temperatura) || 0,
-      ...(json && cfg.proveedor === "openai" ? { response_format: { type: "json_object" } } : {}),
+      ...(razonador ? {} : { temperature: Number(cfg.temperatura) || 0 }),
+      max_tokens: Number(cfg.maxTokens) || 4096,
+      ...(json && ["openai", "deepseek", "mistral", "groq", "xai"].includes(cfg.proveedor) ? { response_format: { type: "json_object" } } : {}),
     }),
   });
   if (!resp.ok) throw new Error(await leerError(resp));
@@ -130,7 +160,7 @@ async function llamarAnthropic(cfg, sistema, mensajes) {
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({ model: cfg.modelo, max_tokens: 4096, temperature: Number(cfg.temperatura) || 0, system: sistema || undefined, messages }),
+    body: JSON.stringify({ model: cfg.modelo, max_tokens: Number(cfg.maxTokens) || 4096, temperature: Number(cfg.temperatura) || 0, system: sistema || undefined, messages }),
   });
   if (!resp.ok) throw new Error(await leerError(resp));
   const data = await resp.json();
@@ -138,13 +168,40 @@ async function llamarAnthropic(cfg, sistema, mensajes) {
 }
 
 export async function preguntarIA(cfg, mensajes, { sistema, json = false } = {}) {
-  if (!iaConfigurada(cfg)) throw new Error("Configurá tu clave de API en Configuración → Inteligencia artificial.");
+  if (!iaConfigurada(cfg)) throw new Error("Configurá una conexión de IA en Configuración → Inteligencia artificial.");
   const instr = [cfg.instrucciones, sistema].filter(Boolean).join("\n\n");
-  switch (cfg.proveedor) {
+  switch (apiDe(cfg)) {
     case "gemini": return llamarGemini(cfg, instr, mensajes, { json });
     case "anthropic": return llamarAnthropic(cfg, instr, mensajes, { json });
     default: return llamarOpenAI(cfg, instr, mensajes, { json });
   }
+}
+
+// Consulta al proveedor la lista de modelos disponibles para la clave.
+export async function listarModelos(cfg) {
+  const api = apiDe(cfg);
+  const base = endpointDe(cfg);
+  if (api === "gemini") {
+    const resp = await fetch(`${base}/models?pageSize=200`, { headers: { "x-goog-api-key": cfg.apiKey } });
+    if (!resp.ok) throw new Error(await leerError(resp));
+    const data = await resp.json();
+    return (data.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map((m) => ({ id: m.name.replace(/^models\//, ""), nombre: m.displayName || m.name }));
+  }
+  if (api === "anthropic") {
+    const resp = await fetch(`${base}/models?limit=100`, {
+      headers: { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+    });
+    if (!resp.ok) throw new Error(await leerError(resp));
+    const data = await resp.json();
+    return (data.data || []).map((m) => ({ id: m.id, nombre: m.display_name || m.id }));
+  }
+  const headers = cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {};
+  const resp = await fetch(`${base}/models`, { headers });
+  if (!resp.ok) throw new Error(await leerError(resp));
+  const data = await resp.json();
+  return (data.data || data.models || []).map((m) => ({ id: m.id || m.name, nombre: m.name || m.id }));
 }
 
 export function extraerJSON(texto) {
@@ -152,14 +209,14 @@ export function extraerJSON(texto) {
   try {
     return JSON.parse(limpio);
   } catch {
-    const ini = limpio.indexOf("{");
-    const fin = limpio.lastIndexOf("}");
+    const ini = limpio.search(/[[{]/);
+    const fin = Math.max(limpio.lastIndexOf("}"), limpio.lastIndexOf("]"));
     if (ini >= 0 && fin > ini) return JSON.parse(limpio.slice(ini, fin + 1));
     throw new Error("La IA no devolvió un JSON válido.");
   }
 }
 
-export const PROMPT_LEER_COMPROBANTE = `Analizá el comprobante fiscal paraguayo adjunto (factura, nota de crédito, autofactura, ticket, etc.) y devolvé SOLO un objeto JSON con estas claves:
+export const PROMPT_LEER_COMPROBANTE = `Analizá el comprobante fiscal paraguayo adjunto (factura, nota de crédito, autofactura, ticket, KuDE de factura electrónica, etc.) y devolvé SOLO un objeto JSON con estas claves:
 {
   "tipoComprobante": "FACTURA" | "NOTA_CREDITO" | "NOTA_DEBITO" | "AUTOFACTURA" | "TICKET" | "BOLETA_VENTA",
   "rucEmisor": "RUC del emisor sin DV",
@@ -171,6 +228,7 @@ export const PROMPT_LEER_COMPROBANTE = `Analizá el comprobante fiscal paraguayo
   "fecha": "AAAA-MM-DD",
   "timbrado": "8 dígitos",
   "numeroComprobante": "001-001-0000001",
+  "cdc": "44 dígitos si es documento electrónico, si no null",
   "condicion": "CONTADO" | "CREDITO",
   "moneda": "PYG" | "USD" | "BRL" | "ARS" | "EUR",
   "monto10": total gravado al 10% con IVA incluido,
@@ -180,3 +238,7 @@ export const PROMPT_LEER_COMPROBANTE = `Analizá el comprobante fiscal paraguayo
   "concepto": "resumen breve de lo comprado o vendido"
 }
 Los montos deben ser números sin separadores de miles. Si un dato no aparece usá null o 0.`;
+
+export const PROMPT_CLASIFICAR = `Sos contador en Paraguay. Con los datos del comprobante y las listas de conceptos y cuentas de la empresa, elegí el concepto y la cuenta contable más adecuados y las imputaciones (IVA, IRE, IRP).
+Devolvé SOLO JSON: {"conceptoId": "id o null", "cuenta": "código o null", "imputaIVA": bool, "imputaIRE": bool, "imputaIRP": bool, "motivo": "explicación breve"}.
+Usá únicamente ids y códigos que existan en las listas.`;
