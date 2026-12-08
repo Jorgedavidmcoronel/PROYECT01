@@ -1,0 +1,76 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Primer administrador: reemplazá por tu correo de Google (en minúsculas).
+    // Después podés sumar usuarios y administradores desde Configuración → Acceso.
+    function esAdminFijo() {
+      return request.auth.token.email.lower() in ['TU_CORREO@gmail.com'.lower()];
+    }
+
+    function autenticado() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function acceso() {
+      return get(/databases/$(database)/documents/config/acceso).data;
+    }
+
+    function existeAcceso() {
+      return exists(/databases/$(database)/documents/config/acceso);
+    }
+
+    function esAdmin() {
+      return autenticado() && (
+        esAdminFijo() ||
+        (existeAcceso() && request.auth.token.email.lower() in acceso().get('admins', []))
+      );
+    }
+
+    function autorizado() {
+      return autenticado() && (
+        esAdmin() ||
+        (existeAcceso() && request.auth.token.email.lower() in acceso().get('emails', []))
+      );
+    }
+
+    // Lista de correos autorizados y administradores
+    match /config/acceso {
+      allow read: if autorizado();
+      allow write: if esAdmin();
+    }
+
+    // Configuración general compartida (catálogos, RG 90, coeficientes)
+    match /config/{documento} {
+      allow read: if autorizado();
+      allow write: if esAdmin() || (autorizado() && documento != 'acceso');
+    }
+
+    // Empresas y todos sus datos (personas, comprobantes, asientos, etc.)
+    match /empresas/{empresaId} {
+      allow read, write: if autorizado();
+
+      match /{coleccion}/{documento} {
+        allow read, write: if autorizado() && coleccion != 'auditoria';
+      }
+
+      match /auditoria/{documento} {
+        allow read: if autorizado();
+        allow create: if autorizado();
+        allow update, delete: if esAdmin();
+      }
+    }
+
+    // Datos privados de cada usuario (por ejemplo, su clave de IA si elige guardarla en la cuenta)
+    match /usuarios/{uid}/{documento=**} {
+      allow read, write: if autenticado() && request.auth.uid == uid;
+    }
+
+    match /{documento=**} {
+      allow read, write: if false;
+    }
+  }
+}
