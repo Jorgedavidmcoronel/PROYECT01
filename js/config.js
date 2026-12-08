@@ -1,0 +1,277 @@
+export const APP = {
+  nombre: "Contable PY",
+  version: "1.0.0",
+  prefijoStorage: "p01",
+};
+
+export const COLECCIONES_EMPRESA = [
+  "personas",
+  "timbrados",
+  "comprobantes",
+  "cuentas",
+  "asientos",
+  "pagos",
+  "bienes",
+  "conceptos",
+  "sucursales",
+  "centros",
+  "auditoria",
+];
+
+export const TIPOS_COMPROBANTE = [
+  { codigo: "FACTURA", nombre: "Factura", codigoSet: "109", operacion: "ambos", signo: 1, activo: true },
+  { codigo: "NOTA_CREDITO", nombre: "Nota de crédito", codigoSet: "110", operacion: "ambos", signo: -1, activo: true },
+  { codigo: "NOTA_DEBITO", nombre: "Nota de débito", codigoSet: "111", operacion: "ambos", signo: 1, activo: true },
+  { codigo: "AUTOFACTURA", nombre: "Autofactura", codigoSet: "101", operacion: "compra", signo: 1, activo: true },
+  { codigo: "BOLETA_VENTA", nombre: "Boleta de venta", codigoSet: "103", operacion: "ambos", signo: 1, activo: true },
+  { codigo: "BOLETA_RESIMPLE", nombre: "Boleta Resimple", codigoSet: "104", operacion: "compra", signo: 1, activo: true },
+  { codigo: "DESPACHO", nombre: "Despacho de importación", codigoSet: "107", operacion: "compra", signo: 1, activo: true },
+  { codigo: "TICKET", nombre: "Ticket máquina registradora", codigoSet: "112", operacion: "ambos", signo: 1, activo: true },
+];
+
+export const TIPOS_IDENTIFICACION = [
+  { codigo: "11", nombre: "RUC" },
+  { codigo: "12", nombre: "Cédula de identidad" },
+  { codigo: "13", nombre: "Pasaporte" },
+  { codigo: "14", nombre: "Cédula de extranjero" },
+  { codigo: "15", nombre: "Sin nombre" },
+  { codigo: "16", nombre: "Diplomático" },
+  { codigo: "17", nombre: "Identificación tributaria" },
+];
+
+export const MONEDAS = [
+  { codigo: "PYG", nombre: "Guaraní", simbolo: "Gs.", decimales: 0 },
+  { codigo: "USD", nombre: "Dólar estadounidense", simbolo: "US$", decimales: 2 },
+  { codigo: "BRL", nombre: "Real brasileño", simbolo: "R$", decimales: 2 },
+  { codigo: "ARS", nombre: "Peso argentino", simbolo: "AR$", decimales: 2 },
+  { codigo: "EUR", nombre: "Euro", simbolo: "€", decimales: 2 },
+];
+
+export const IMPUESTOS = { tasaGeneral: 10, tasaReducida: 5 };
+
+export const RG90_COLUMNAS = [
+  { campo: "tipoRegistro", titulo: "Tipo de registro" },
+  { campo: "tipoIdentificacion", titulo: "Tipo de identificación" },
+  { campo: "numeroIdentificacion", titulo: "Número de identificación" },
+  { campo: "razonSocial", titulo: "Nombre o razón social" },
+  { campo: "codigoComprobante", titulo: "Tipo de comprobante" },
+  { campo: "fecha", titulo: "Fecha de emisión" },
+  { campo: "timbrado", titulo: "Número de timbrado" },
+  { campo: "numeroComprobante", titulo: "Número de comprobante" },
+  { campo: "monto10", titulo: "Monto gravado 10% (IVA incluido)" },
+  { campo: "monto5", titulo: "Monto gravado 5% (IVA incluido)" },
+  { campo: "exenta", titulo: "Monto no gravado o exento" },
+  { campo: "total", titulo: "Monto total del comprobante" },
+  { campo: "condicion", titulo: "Condición de venta" },
+  { campo: "monedaExtranjera", titulo: "Operación en moneda extranjera" },
+  { campo: "imputaIVA", titulo: "Imputa al IVA" },
+  { campo: "imputaIRE", titulo: "Imputa al IRE" },
+  { campo: "imputaIRP", titulo: "Imputa al IRP-RSP" },
+  { campo: "noImputa", titulo: "No imputa" },
+  { campo: "comprobanteAsociado", titulo: "Número comprobante asociado" },
+  { campo: "timbradoAsociado", titulo: "Timbrado comprobante asociado" },
+];
+
+export const CONFIG_GENERAL_DEFECTO = {
+  tiposComprobante: TIPOS_COMPROBANTE,
+  tiposIdentificacion: TIPOS_IDENTIFICACION,
+  monedas: MONEDAS,
+  impuestos: IMPUESTOS,
+  rg90: {
+    separador: ";",
+    encabezado: false,
+    comprimirZip: true,
+    nombreArchivo: "{RUC}_REG_{MM}{AAAA}_V0001",
+    codigoVenta: "1",
+    codigoCompra: "2",
+    codigoContado: "1",
+    codigoCredito: "2",
+    columnas: RG90_COLUMNAS,
+  },
+  coeficientesRevaluo: [],
+};
+
+export const PARAMETROS_DEFECTO = {
+  monedaBase: "PYG",
+  decimales: 0,
+  asientoAutomatico: true,
+  auditoria: true,
+  diasAvisoTimbrado: 30,
+  prorrateoPrimerAnio: false,
+  prefijos: { activo: "1", pasivo: "2", patrimonio: "3", ingresos: "4", egresos: "5" },
+  cuentas: {
+    caja: "1.1.1.01",
+    banco: "1.1.1.02",
+    clientes: "1.1.2.01",
+    proveedores: "2.1.1.01",
+    ivaCredito10: "1.1.3.01",
+    ivaCredito5: "1.1.3.02",
+    ivaDebito10: "2.1.2.01",
+    ivaDebito5: "2.1.2.02",
+    ventas10: "4.1.01",
+    ventas5: "4.1.02",
+    ventasExentas: "4.1.03",
+    compras: "5.1.02",
+    depreciacionGasto: "5.2.09",
+    depreciacionAcumulada: "1.2.1.90",
+    resultadoEjercicio: "3.3.02",
+  },
+};
+
+export const MEDIOS_PAGO = [
+  { value: "EFECTIVO", label: "Efectivo" },
+  { value: "TRANSFERENCIA", label: "Transferencia" },
+  { value: "CHEQUE", label: "Cheque" },
+  { value: "TARJETA", label: "Tarjeta" },
+  { value: "OTRO", label: "Otro" },
+];
+
+export const RUBROS_ACTIVO = [
+  { value: "INMUEBLES", label: "Inmuebles / edificios", vida: 40, cuenta: "1.2.1.01" },
+  { value: "RODADOS", label: "Rodados", vida: 5, cuenta: "1.2.1.02" },
+  { value: "MUEBLES", label: "Muebles y útiles", vida: 10, cuenta: "1.2.1.03" },
+  { value: "INFORMATICA", label: "Equipos de informática", vida: 4, cuenta: "1.2.1.04" },
+  { value: "MAQUINARIAS", label: "Maquinarias y equipos", vida: 10, cuenta: "1.2.1.05" },
+  { value: "OTROS", label: "Otros bienes", vida: 5, cuenta: "1.2.1.05" },
+];
+
+export const IA_PROVEEDORES = {
+  gemini: {
+    nombre: "Google Gemini",
+    modelos: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+    endpoint: "https://generativelanguage.googleapis.com/v1beta",
+    ayuda: "Creá tu clave en aistudio.google.com → Get API key.",
+  },
+  openai: {
+    nombre: "OpenAI",
+    modelos: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+    endpoint: "https://api.openai.com/v1",
+    ayuda: "Creá tu clave en platform.openai.com → API keys.",
+  },
+  anthropic: {
+    nombre: "Anthropic Claude",
+    modelos: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
+    endpoint: "https://api.anthropic.com/v1",
+    ayuda: "Creá tu clave en console.anthropic.com → API Keys.",
+  },
+  compatible: {
+    nombre: "Compatible con OpenAI (OpenRouter, Groq, Ollama…)",
+    modelos: [],
+    endpoint: "https://openrouter.ai/api/v1",
+    ayuda: "Cualquier servicio con API /chat/completions compatible con OpenAI.",
+  },
+};
+
+export const IA_DEFECTO = {
+  proveedor: "gemini",
+  modelo: "gemini-2.5-flash",
+  apiKey: "",
+  endpoint: "",
+  temperatura: 0.3,
+  guardarEn: "navegador",
+  instrucciones:
+    "Sos un asistente contable y tributario experto en la normativa de Paraguay (DNIT, IVA, IRE, IRP, RG 90). Respondé en español de Paraguay, de forma clara y concreta, usando guaraníes (Gs.) como moneda. Si los datos no alcanzan para responder, decilo.",
+};
+
+export const APARIENCIA_DEFECTO = {
+  tema: "auto",
+  acento: "#6366f1",
+  densidad: "normal",
+  nombreApp: APP.nombre,
+};
+
+export const ACENTOS = ["#6366f1", "#8b5cf6", "#0ea5e9", "#14b8a6", "#10b981", "#f59e0b", "#f43f5e", "#ec4899"];
+
+const c = (cuenta, descripcion, asentable = false, naturaleza = null) => ({ cuenta, descripcion, asentable, naturaleza });
+
+export const PLAN_CUENTAS_BASE = [
+  c("1", "ACTIVO"),
+  c("1.1", "ACTIVO CORRIENTE"),
+  c("1.1.1", "DISPONIBILIDADES"),
+  c("1.1.1.01", "Caja", true),
+  c("1.1.1.02", "Bancos", true),
+  c("1.1.2", "CRÉDITOS"),
+  c("1.1.2.01", "Deudores por ventas", true),
+  c("1.1.2.02", "Documentos a cobrar", true),
+  c("1.1.2.03", "Anticipos a proveedores", true),
+  c("1.1.3", "CRÉDITOS FISCALES"),
+  c("1.1.3.01", "IVA Crédito Fiscal 10%", true),
+  c("1.1.3.02", "IVA Crédito Fiscal 5%", true),
+  c("1.1.3.03", "Retenciones de IVA recibidas", true),
+  c("1.1.3.04", "Anticipos de IRE", true),
+  c("1.1.4", "INVENTARIOS"),
+  c("1.1.4.01", "Mercaderías", true),
+  c("1.2", "ACTIVO NO CORRIENTE"),
+  c("1.2.1", "PROPIEDAD, PLANTA Y EQUIPO"),
+  c("1.2.1.01", "Inmuebles", true),
+  c("1.2.1.02", "Rodados", true),
+  c("1.2.1.03", "Muebles y útiles", true),
+  c("1.2.1.04", "Equipos de informática", true),
+  c("1.2.1.05", "Maquinarias y equipos", true),
+  c("1.2.1.90", "(-) Depreciación acumulada", true, "acreedora"),
+  c("2", "PASIVO"),
+  c("2.1", "PASIVO CORRIENTE"),
+  c("2.1.1", "DEUDAS COMERCIALES"),
+  c("2.1.1.01", "Proveedores", true),
+  c("2.1.1.02", "Documentos a pagar", true),
+  c("2.1.2", "DEUDAS FISCALES"),
+  c("2.1.2.01", "IVA Débito Fiscal 10%", true),
+  c("2.1.2.02", "IVA Débito Fiscal 5%", true),
+  c("2.1.2.03", "IVA a pagar", true),
+  c("2.1.2.04", "IRE a pagar", true),
+  c("2.1.2.05", "Retenciones a pagar", true),
+  c("2.1.3", "DEUDAS SOCIALES"),
+  c("2.1.3.01", "Sueldos a pagar", true),
+  c("2.1.3.02", "IPS a pagar", true),
+  c("2.1.4", "DEUDAS FINANCIERAS"),
+  c("2.1.4.01", "Préstamos bancarios", true),
+  c("3", "PATRIMONIO NETO"),
+  c("3.1", "CAPITAL"),
+  c("3.1.01", "Capital integrado", true),
+  c("3.2", "RESERVAS"),
+  c("3.2.01", "Reserva legal", true),
+  c("3.2.02", "Reserva de revalúo", true),
+  c("3.3", "RESULTADOS"),
+  c("3.3.01", "Resultados acumulados", true),
+  c("3.3.02", "Resultado del ejercicio", true),
+  c("4", "INGRESOS"),
+  c("4.1", "INGRESOS OPERATIVOS"),
+  c("4.1.01", "Ventas gravadas 10%", true),
+  c("4.1.02", "Ventas gravadas 5%", true),
+  c("4.1.03", "Ventas exentas", true),
+  c("4.1.04", "Servicios prestados", true),
+  c("4.2", "OTROS INGRESOS"),
+  c("4.2.01", "Intereses ganados", true),
+  c("4.2.02", "Diferencia de cambio positiva", true),
+  c("5", "EGRESOS"),
+  c("5.1", "COSTOS"),
+  c("5.1.01", "Costo de mercaderías vendidas", true),
+  c("5.1.02", "Compras de mercaderías", true),
+  c("5.2", "GASTOS ADMINISTRATIVOS"),
+  c("5.2.01", "Sueldos y jornales", true),
+  c("5.2.02", "Cargas sociales (IPS)", true),
+  c("5.2.03", "Honorarios profesionales", true),
+  c("5.2.04", "Alquileres", true),
+  c("5.2.05", "Energía, agua y comunicaciones", true),
+  c("5.2.06", "Útiles de oficina", true),
+  c("5.2.07", "Combustibles y lubricantes", true),
+  c("5.2.08", "Mantenimiento y reparaciones", true),
+  c("5.2.09", "Depreciaciones", true),
+  c("5.2.10", "Impuestos, tasas y contribuciones", true),
+  c("5.2.11", "Gastos varios", true),
+  c("5.3", "GASTOS FINANCIEROS"),
+  c("5.3.01", "Intereses pagados", true),
+  c("5.3.02", "Gastos bancarios", true),
+  c("5.3.03", "Diferencia de cambio negativa", true),
+];
+
+export const CONCEPTOS_BASE = [
+  { nombre: "Compra de mercaderías", operacion: "compra", cuenta: "5.1.02", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Gastos varios", operacion: "compra", cuenta: "5.2.11", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Honorarios profesionales", operacion: "compra", cuenta: "5.2.03", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Alquileres", operacion: "compra", cuenta: "5.2.04", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Combustibles", operacion: "compra", cuenta: "5.2.07", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Energía y comunicaciones", operacion: "compra", cuenta: "5.2.05", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Venta de mercaderías", operacion: "venta", cuenta: "", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+  { nombre: "Servicios prestados", operacion: "venta", cuenta: "4.1.04", imputaIVA: true, imputaIRE: true, imputaIRP: false },
+];

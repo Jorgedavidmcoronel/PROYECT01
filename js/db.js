@@ -1,0 +1,262 @@
+import { uid } from "./utils.js";
+
+const CLAVE_LOCAL = "p01:datos";
+const TTL_CACHE = 60_000;
+
+let adaptador = null;
+let usuario = null;
+let auditar = () => false;
+const cache = new Map();
+
+function separarRutaDoc(rutaDoc) {
+  const partes = rutaDoc.split("/");
+  return { ruta: partes.slice(0, -1).join("/"), id: partes[partes.length - 1] };
+}
+
+function cumple(doc, [campo, op, valor]) {
+  const v = doc[campo];
+  switch (op) {
+    case "==": return v === valor;
+    case "!=": return v !== valor;
+    case ">=": return v >= valor;
+    case "<=": return v <= valor;
+    case ">": return v > valor;
+    case "<": return v < valor;
+    case "in": return Array.isArray(valor) && valor.includes(v);
+    case "array-contains": return Array.isArray(v) && v.includes(valor);
+    default: return true;
+  }
+}
+
+function crearAdaptadorLocal() {
+  let datos;
+  try {
+    datos = JSON.parse(localStorage.getItem(CLAVE_LOCAL) || "{}");
+  } catch {
+    datos = {};
+  }
+  const persistir = () => {
+    try {
+      localStorage.setItem(CLAVE_LOCAL, JSON.stringify(datos));
+    } catch (e) {
+      throw new Error("El almacenamiento del navegador está lleno. Exportá un respaldo y limpiá datos antiguos.");
+    }
+  };
+  const col = (ruta) => (datos[ruta] ||= {});
+  return {
+    tipo: "local",
+    async listar(ruta, { donde = [] } = {}) {
+      return Object.entries(datos[ruta] || {})
+        .map(([id, d]) => ({ ...d, id }))
+        .filter((d) => donde.every((w) => cumple(d, w)));
+    },
+    async obtener(ruta, id) {
+      const d = datos[ruta]?.[id];
+      return d ? { ...d, id } : null;
+    },
+    async crear(ruta, doc, id) {
+      const nuevoId = id || uid();
+      col(ruta)[nuevoId] = { ...doc };
+      persistir();
+      return nuevoId;
+    },
+    async actualizar(ruta, id, doc) {
+      col(ruta)[id] = { ...(col(ruta)[id] || {}), ...doc };
+      persistir();
+    },
+    async reemplazar(ruta, id, doc) {
+      col(ruta)[id] = { ...doc };
+      persistir();
+    },
+    async eliminar(ruta, id) {
+      if (datos[ruta]) delete datos[ruta][id];
+      persistir();
+    },
+    async lote(operaciones) {
+      for (const op of operaciones) {
+        if (op.tipo === "set") col(op.ruta)[op.id] = { ...op.doc };
+        else if (op.tipo === "delete" && datos[op.ruta]) delete datos[op.ruta][op.id];
+      }
+      persistir();
+    },
+  };
+}
+
+function crearAdaptadorFirestore(fb) {
+  const { firestore: db, fsMod: f } = fb;
+  const limpiar = (doc) => {
+    const out = {};
+    for (const [k, v] of Object.entries(doc)) if (v !== undefined && k !== "id") out[k] = v;
+    return out;
+  };
+  return {
+    tipo: "firebase",
+    async listar(ruta, { donde = [] } = {}) {
+      const restricciones = donde.map(([c, op, v]) => f.where(c, op, v));
+      const snap = await f.getDocs(restricciones.length ? f.query(f.collection(db, ruta), ...restricciones) : f.collection(db, ruta));
+      return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    },
+    async obtener(ruta, id) {
+      const snap = await f.getDoc(f.doc(db, ruta, id));
+      return snap.exists() ? { ...snap.data(), id: snap.id } : null;
+    },
+    async crear(ruta, doc, id) {
+      if (id) {
+        await f.setDoc(f.doc(db, ruta, id), limpiar(doc));
+        return id;
+      }
+      const ref = await f.addDoc(f.collection(db, ruta), limpiar(doc));
+      return ref.id;
+    },
+    async actualizar(ruta, id, doc) {
+      await f.setDoc(f.doc(db, ruta, id), limpiar(doc), { merge: true });
+    },
+    async reemplazar(ruta, id, doc) {
+      await f.setDoc(f.doc(db, ruta, id), limpiar(doc));
+    },
+    async eliminar(ruta, id) {
+      await f.deleteDoc(f.doc(db, ruta, id));
+    },
+    async lote(operaciones) {
+      for (let i = 0; i < operaciones.length; i += 400) {
+        const batch = f.writeBatch(db);
+        for (const op of operaciones.slice(i, i + 400)) {
+          const ref = f.doc(db, op.ruta, op.id);
+          if (op.tipo === "set") batch.set(ref, limpiar(op.doc));
+          else if (op.tipo === "delete") batch.delete(ref);
+        }
+        await batch.commit();
+      }
+    },
+  };
+}
+
+function invalidar(ruta) {
+  for (const k of cache.keys()) if (k === ruta || k.startsWith(`${ruta}?`)) cache.delete(k);
+}
+
+function marcaAlta() {
+  const ahora = new Date().toISOString();
+  return { createdAt: ahora, createdBy: usuario?.email || "", updatedAt: ahora, updatedBy: usuario?.email || "" };
+}
+
+function marcaModificacion() {
+  return { updatedAt: new Date().toISOString(), updatedBy: usuario?.email || "" };
+}
+
+async function registrarAuditoria(ruta, id, operacion, resumen) {
+  const m = ruta.match(/^empresas\/([^/]+)\/([^/]+)$/);
+  if (!m || m[2] === "auditoria" || !auditar(m[1])) return;
+  try {
+    await adaptador.crear(`empresas/${m[1]}/auditoria`, {
+      fecha: new Date().toISOString(),
+      usuario: usuario?.email || "",
+      coleccion: m[2],
+      registro: id,
+      operacion,
+      resumen: resumen || "",
+    });
+    invalidar(`empresas/${m[1]}/auditoria`);
+  } catch {
+    /* la auditoría nunca bloquea la operación principal */
+  }
+}
+
+function resumenDoc(doc) {
+  if (!doc) return "";
+  return String(doc.razonSocial || doc.nombre || doc.descripcion || doc.numeroComprobante || doc.numero || doc.cuenta || "").slice(0, 120);
+}
+
+export const db = {
+  get modo() {
+    return adaptador?.tipo;
+  },
+
+  iniciar({ modo, fb }) {
+    adaptador = modo === "firebase" ? crearAdaptadorFirestore(fb) : crearAdaptadorLocal();
+    cache.clear();
+  },
+
+  setUsuario(u) {
+    usuario = u;
+  },
+
+  setAuditoria(fn) {
+    auditar = fn;
+  },
+
+  limpiarCache() {
+    cache.clear();
+  },
+
+  async listar(ruta, opciones = {}) {
+    const clave = `${ruta}?${JSON.stringify(opciones.donde || [])}`;
+    const hit = cache.get(clave);
+    if (hit && Date.now() - hit.ts < TTL_CACHE && !opciones.fresco) return hit.datos.map((d) => ({ ...d }));
+    const datos = await adaptador.listar(ruta, opciones);
+    cache.set(clave, { ts: Date.now(), datos });
+    return datos.map((d) => ({ ...d }));
+  },
+
+  async obtener(ruta, id) {
+    if (!id) return null;
+    return adaptador.obtener(ruta, id);
+  },
+
+  async guardar(ruta, datos, id = null) {
+    const { id: _ignorado, ...doc } = datos;
+    let finalId = id;
+    if (id) {
+      const existente = await adaptador.obtener(ruta, id);
+      if (existente) {
+        await adaptador.actualizar(ruta, id, { ...doc, ...marcaModificacion() });
+        invalidar(ruta);
+        await registrarAuditoria(ruta, id, "modificación", resumenDoc(doc));
+        return id;
+      }
+    }
+    finalId = await adaptador.crear(ruta, { ...doc, ...marcaAlta() }, id || undefined);
+    invalidar(ruta);
+    await registrarAuditoria(ruta, finalId, "alta", resumenDoc(doc));
+    return finalId;
+  },
+
+  async eliminar(ruta, id, resumen = "") {
+    await adaptador.eliminar(ruta, id);
+    invalidar(ruta);
+    await registrarAuditoria(ruta, id, "baja", resumen);
+  },
+
+  async leerDoc(rutaDoc) {
+    const { ruta, id } = separarRutaDoc(rutaDoc);
+    return adaptador.obtener(ruta, id);
+  },
+
+  async escribirDoc(rutaDoc, datos) {
+    const { ruta, id } = separarRutaDoc(rutaDoc);
+    await adaptador.actualizar(ruta, id, { ...datos, ...marcaModificacion() });
+    invalidar(ruta);
+  },
+
+  async reemplazarDoc(rutaDoc, datos) {
+    const { ruta, id } = separarRutaDoc(rutaDoc);
+    await adaptador.reemplazar(ruta, id, { ...datos, ...marcaModificacion() });
+    invalidar(ruta);
+  },
+
+  async guardarLote(ruta, docs) {
+    const sello = marcaAlta();
+    const ops = docs.map((d) => {
+      const { id, ...resto } = d;
+      return { tipo: "set", ruta, id: id || uid(), doc: { ...sello, ...resto } };
+    });
+    await adaptador.lote(ops);
+    invalidar(ruta);
+    return ops.map((o) => o.id);
+  },
+
+  async eliminarLote(ruta, ids) {
+    await adaptador.lote(ids.map((id) => ({ tipo: "delete", ruta, id })));
+    invalidar(ruta);
+  },
+};
