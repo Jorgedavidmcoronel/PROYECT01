@@ -327,13 +327,15 @@ export default {
         const pintarPerfiles = () => {
           zp.innerHTML = perfiles.map((p, i) => {
             const prov = IA_PROVEEDORES[p.proveedor] || IA_PROVEEDORES.gemini;
-            const modelos = [...new Set([...(p._modelosRemotos || []), ...prov.modelos, p.modelo].filter(Boolean))];
+            const remotos = p._modelosRemotos || [];
+            const sugeridos = [...new Set([...prov.modelos, p.modelo].filter((m) => m && !remotos.includes(m)))];
+            const grupo = (titulo, lista) => (lista.length ? `<optgroup label="${esc(titulo)}">${opciones(lista.map((m) => ({ value: m, label: m })), p.modelo)}</optgroup>` : "");
             return `
             <div class="perfil-ia" data-i="${i}">
               <div class="form-grid">
                 <div class="campo"><label>Nombre</label><input data-c="nombre" value="${esc(p.nombre)}"></div>
                 <div class="campo"><label>Proveedor</label><select data-c="proveedor">${opciones(Object.entries(IA_PROVEEDORES).map(([k, v]) => ({ value: k, label: v.nombre })), p.proveedor)}</select></div>
-                <div class="campo"><label>Modelo</label><select data-c="modelo">${opciones(modelos.map((m) => ({ value: m, label: m })), p.modelo)}<option value="__otro">Otro (escribir)…</option></select></div>
+                <div class="campo"><label>Modelo</label><select data-c="modelo">${grupo(`Disponibles con tu clave (${remotos.length})`, remotos)}${grupo(remotos.length ? "Otros sugeridos" : "Sugeridos (pegá tu clave para ver todos)", sugeridos)}<option value="__otro">Otro (escribir el nombre)…</option></select></div>
                 <div class="campo"><label>Clave de API</label><div class="con-boton"><input type="password" data-c="apiKey" value="${esc(p.apiKey || "")}" placeholder="${prov.sinClave ? "No requiere clave" : "Pegá aquí tu clave"}" autocomplete="off"><button type="button" class="btn-icon ver-clave" data-ver title="Mostrar u ocultar">${icon("eye")}</button></div><small class="ayuda">${esc(prov.ayuda)}${prov.pdf ? " Lee imágenes y PDF." : ""}</small></div>
                 <div class="campo span-2"><label>URL base (opcional)</label><input data-c="endpoint" value="${esc(p.endpoint || "")}" placeholder="${esc(prov.endpoint)}"></div>
                 <div class="campo"><label>Creatividad (0 a 1)</label><input type="number" min="0" max="1" step="0.1" data-c="temperatura" value="${esc(p.temperatura ?? 0.3)}"></div>
@@ -371,7 +373,27 @@ export default {
             } else perfiles[i].modelo = e.target.value;
             pintarTareas();
           } else if (c === "nombre") pintarTareas();
+          else if (c === "apiKey" || c === "endpoint") cargarRemotos(i);
         });
+        // Trae del proveedor la lista real de modelos habilitados para la clave (sin depender de listas fijas).
+        async function cargarRemotos(i, silencioso = false) {
+          const p = perfiles[i];
+          const prov = IA_PROVEEDORES[p.proveedor];
+          if (!p.apiKey && !prov?.sinClave) return;
+          const res = zona.querySelector(`[data-res="${i}"]`);
+          if (!silencioso && res) res.innerHTML = cargando("Consultando los modelos de tu clave…");
+          try {
+            const lista = await listarModelos(p);
+            p._modelosRemotos = lista.map((m) => m.id).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+            if (p._modelosRemotos.length && !p._modelosRemotos.includes(p.modelo) && !p.modelo) p.modelo = p._modelosRemotos[0];
+            pintarPerfiles();
+            const r = zona.querySelector(`[data-res="${i}"]`);
+            if (!silencioso && r) r.innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>${lista.length} modelos disponibles con esta clave. Elegilo en la lista “Modelo”.</span></div>`;
+          } catch (err) {
+            const r = zona.querySelector(`[data-res="${i}"]`);
+            if (!silencioso && r) r.innerHTML = `<div class="alerta alerta-error">${icon("alert")}<span>${esc(err.message)}</span></div>`;
+          }
+        }
         zona.addEventListener("click", async (e) => {
           if (e.target.closest("[data-ver]")) {
             const inp = e.target.closest(".con-boton").querySelector("input");
@@ -392,11 +414,8 @@ export default {
               for (const k of Object.keys(tareas)) if (tareas[k] === quitado.id) tareas[k] = perfiles[0].id;
               pintarPerfiles();
             } else if (accion === "modelos") {
-              res.innerHTML = cargando("Consultando modelos…");
-              const lista = await listarModelos(perfiles[i]);
-              perfiles[i]._modelosRemotos = lista.map((m) => m.id).sort();
-              pintarPerfiles();
-              zona.querySelector(`[data-res="${i}"]`).innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>${lista.length} modelos disponibles con esta clave. Ya están en la lista “Modelo”.</span></div>`;
+              if (!perfiles[i].apiKey && !IA_PROVEEDORES[perfiles[i].proveedor]?.sinClave) throw new Error("Pegá primero la clave de API.");
+              await cargarRemotos(i);
             } else if (accion === "probar") {
               res.innerHTML = cargando("Consultando al proveedor…");
               const r = await preguntarIA({ ...perfiles[i], instrucciones: "" }, [{ rol: "usuario", texto: "Respondé sólo con: Conexión correcta. Luego, en una línea, decí qué modelo sos." }]);
@@ -414,6 +433,7 @@ export default {
           }
         });
         pintarPerfiles();
+        perfiles.forEach((p, i) => cargarRemotos(i, true));
       },
 
       async membrete() {
