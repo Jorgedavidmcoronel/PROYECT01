@@ -140,7 +140,7 @@ export const IA_PROVEEDORES = {
   gemini: {
     nombre: "Google Gemini",
     api: "gemini",
-    modelos: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+    modelos: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"],
     endpoint: "https://generativelanguage.googleapis.com/v1beta",
     ayuda: "Creá tu clave gratis en aistudio.google.com → Get API key.",
     pdf: true,
@@ -148,7 +148,7 @@ export const IA_PROVEEDORES = {
   openai: {
     nombre: "OpenAI (ChatGPT)",
     api: "openai",
-    modelos: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini"],
+    modelos: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "gpt-4o", "o4-mini", "o3", "o3-mini"],
     endpoint: "https://api.openai.com/v1",
     ayuda: "Creá tu clave en platform.openai.com → API keys.",
     pdf: false,
@@ -172,7 +172,7 @@ export const IA_PROVEEDORES = {
   mistral: {
     nombre: "Mistral AI",
     api: "openai",
-    modelos: ["mistral-large-latest", "mistral-small-latest", "pixtral-large-latest"],
+    modelos: ["mistral-large-latest", "mistral-small-latest", "pixtral-large-latest", "ministral-8b-latest", "codestral-latest"],
     endpoint: "https://api.mistral.ai/v1",
     ayuda: "Creá tu clave en console.mistral.ai.",
     pdf: false,
@@ -180,7 +180,7 @@ export const IA_PROVEEDORES = {
   groq: {
     nombre: "Groq (muy rápido)",
     api: "openai",
-    modelos: ["llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b"],
+    modelos: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b"],
     endpoint: "https://api.groq.com/openai/v1",
     ayuda: "Creá tu clave en console.groq.com.",
     pdf: false,
@@ -188,7 +188,7 @@ export const IA_PROVEEDORES = {
   xai: {
     nombre: "xAI Grok",
     api: "openai",
-    modelos: ["grok-4", "grok-3-mini"],
+    modelos: ["grok-4", "grok-3", "grok-3-mini", "grok-2-vision-1212"],
     endpoint: "https://api.x.ai/v1",
     ayuda: "Creá tu clave en console.x.ai.",
     pdf: false,
@@ -196,7 +196,7 @@ export const IA_PROVEEDORES = {
   openrouter: {
     nombre: "OpenRouter (cientos de modelos)",
     api: "openai",
-    modelos: ["google/gemini-2.5-flash", "anthropic/claude-sonnet-5-5", "openai/gpt-4.1-mini", "meta-llama/llama-3.3-70b-instruct"],
+    modelos: ["google/gemini-2.5-flash", "google/gemini-2.5-pro", "anthropic/claude-sonnet-5-5", "openai/gpt-4.1-mini", "deepseek/deepseek-chat", "mistralai/pixtral-large-2411", "meta-llama/llama-3.3-70b-instruct"],
     endpoint: "https://openrouter.ai/api/v1",
     ayuda: "Una sola clave para modelos de muchos proveedores: openrouter.ai/keys.",
     pdf: false,

@@ -177,8 +177,17 @@ export async function preguntarIA(cfg, mensajes, { sistema, json = false } = {})
   }
 }
 
+// Modelos que no sirven para conversar o leer documentos (embeddings, voz, generación de imágenes/video, moderación).
+const NO_CHAT = /embed|tts|whisper|transcribe|dall-e|imagen|veo|lyria|moderation|aqa|davinci|babbage|realtime|audio|speech|image-generation|gpt-image|sora|rerank|guard|computer-use|search-preview/i;
+
 // Consulta al proveedor la lista de modelos disponibles para la clave.
 export async function listarModelos(cfg) {
+  const lista = await listarModelosCrudo(cfg);
+  const vistos = new Set();
+  return lista.filter((m) => m.id && !NO_CHAT.test(m.id) && !vistos.has(m.id) && vistos.add(m.id));
+}
+
+async function listarModelosCrudo(cfg) {
   const api = apiDe(cfg);
   const base = endpointDe(cfg);
   if (api === "gemini") {
