@@ -44,7 +44,7 @@ export default {
       cargarConfigIA(ctx.db, ctx.usuario),
     ]);
     const s = (c, campo) => (Number(c[campo]) || 0) * signoComprobante(c, ctx.config);
-    const delPeriodo = comps.filter((c) => c.periodo === ctx.periodo);
+    const delPeriodo = comps.filter((c) => c.periodo === ctx.periodo && c.estado !== "ANULADO");
     const ventas = delPeriodo.filter((c) => c.tipoOperacion === "venta");
     const compras = delPeriodo.filter((c) => c.tipoOperacion === "compra");
     const debito = sumBy(ventas, (c) => s(c, "iva10") + s(c, "iva5"));
@@ -52,7 +52,7 @@ export default {
     const saldoIVA = debito - credito;
     const periodos = Array.from({ length: 6 }, (_, i) => sumarMeses(desde, i));
     const etiquetas = periodos.map((p) => MESES[Number(p.slice(5)) - 1].slice(0, 3));
-    const serie = (op) => periodos.map((p) => sumBy(comps.filter((c) => c.periodo === p && c.tipoOperacion === op), (c) => s(c, "total")));
+    const serie = (op) => periodos.map((p) => sumBy(comps.filter((c) => c.periodo === p && c.tipoOperacion === op && c.estado !== "ANULADO"), (c) => s(c, "total")));
     const alertasTim = timbrados.map((t) => ({ ...t, est: estadoTimbrado(t, ctx.params.diasAvisoTimbrado) })).filter((t) => ["aviso", "error"].includes(t.est.tono) && t.activo !== false);
     const aCobrar = pendientes.filter((c) => c.tipoOperacion === "venta");
     const aPagar = pendientes.filter((c) => c.tipoOperacion === "compra");
@@ -62,7 +62,7 @@ export default {
       { ok: cuentas.length > 0, texto: "Cargar el plan de cuentas", ruta: "cuentas" },
       { ok: timbrados.some((t) => t.tipo === "propio"), texto: "Registrar tu timbrado de ventas", ruta: "timbrados" },
       { ok: comps.length > 0, texto: "Registrar el primer comprobante", ruta: "compras" },
-      { ok: iaConfigurada(cfgIA), texto: "Conectar la inteligencia artificial (opcional)", ruta: "configuracion" },
+      { ok: cfgIA.perfiles.some(iaConfigurada), texto: "Conectar la inteligencia artificial (opcional)", ruta: "configuracion" },
     ];
 
     contenedor.querySelector(".cargando").remove();

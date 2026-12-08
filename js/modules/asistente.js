@@ -1,6 +1,6 @@
 import { encabezado, boton, toast, icon, estadoVacio } from "../ui.js";
 import { esc, fmtGs, fmtPeriodo, sumBy, leerArchivoBase64, formatearRuc } from "../utils.js";
-import { cargarConfigIA, preguntarIA, iaConfigurada } from "../ai.js";
+import { cargarIATarea, preguntarIA, iaConfigurada } from "../ai.js";
 import { IA_PROVEEDORES } from "../config.js";
 import { signoComprobante } from "../contabilidad.js";
 import { cargarComprobantesPeriodo } from "./comprobantes.js";
@@ -30,7 +30,7 @@ function markdownSimple(texto) {
 
 export default {
   async render(contenedor, ctx) {
-    const cfg = await cargarConfigIA(ctx.db, ctx.usuario);
+    const cfg = await cargarIATarea(ctx.db, ctx.usuario, "asistente");
     if (!iaConfigurada(cfg)) {
       contenedor.innerHTML = `${encabezado("Asistente IA", "Consultas contables y tributarias con el contexto de tu empresa.")}
         ${estadoVacio("Conectá un proveedor de IA", "Cargá tu clave de API de Gemini, OpenAI, Claude u otro servicio compatible en Configuración → Inteligencia artificial.", '<a class="btn btn-primario" href="#/configuracion?ia">Configurar IA</a>')}`;

@@ -4,6 +4,18 @@ import { siguienteNumeroAsiento } from "../contabilidad.js";
 
 const ORIGENES = { manual: "Manual", comprobante: "Comprobante", pago: "Cobro/Pago", depreciacion: "Depreciación", apertura: "Apertura", cierre: "Cierre" };
 
+export function htmlAsiento(a, cuentas = []) {
+  const desc = new Map(cuentas.map((c) => [c.cuenta, c.descripcion]));
+  const td = (a.lineas || []).reduce((x, l) => x + (Number(l.debe) || 0), 0);
+  const th = (a.lineas || []).reduce((x, l) => x + (Number(l.haber) || 0), 0);
+  return `
+    <div class="ficha"><div><span>Número</span>${esc(a.numero)}</div><div><span>Fecha</span>${fmtFecha(a.fecha)}</div><div><span>Origen</span>${esc(a.origen || "manual")}</div><div class="ancho"><span>Concepto</span>${esc(a.descripcion || "")}</div></div>
+    <table class="tabla"><thead><tr><th>Cuenta</th><th>Descripción</th><th>Detalle</th><th class="der">Debe</th><th class="der">Haber</th></tr></thead>
+    <tbody>${(a.lineas || []).map((l) => `<tr><td class="mono">${esc(l.cuenta)}</td><td>${esc(desc.get(l.cuenta) || "")}</td><td>${esc(l.detalle || "")}</td><td class="der num">${l.debe ? fmtNum(l.debe) : ""}</td><td class="der num">${l.haber ? fmtNum(l.haber) : ""}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><td colspan="3">Totales</td><td class="der num">${fmtNum(td)}</td><td class="der num">${fmtNum(th)}</td></tr></tfoot></table>
+    <p class="ayuda">Registrado por ${esc(a.createdBy || "—")}.</p>`;
+}
+
 export default {
   async render(contenedor, ctx) {
     const ruta = ctx.rutaEmpresa("asientos");
@@ -46,7 +58,8 @@ export default {
           filaClase: (a) => (Math.abs((a.totalDebe || 0) - (a.totalHaber || 0)) > 0.5 ? "fila-error" : ""),
           acciones: [
             { icono: "eye", titulo: "Ver / editar", onClick: (a) => editor(a) },
-            { icono: "trash", titulo: "Eliminar", peligro: true, visible: (a) => a.origen === "manual" || a.origen === "apertura" || a.origen === "cierre" || a.origen === "depreciacion", onClick: (a) => eliminar(a) },
+            { icono: "printer", titulo: "Imprimir asiento", onClick: (a) => imprimirAsiento(a) },
+            { icono: "trash", titulo: "Enviar a la papelera", peligro: true, visible: (a) => a.origen === "manual" || a.origen === "apertura" || a.origen === "cierre" || a.origen === "depreciacion", onClick: (a) => eliminar(a) },
           ],
           alClick: (a) => editor(a),
         });
@@ -176,10 +189,17 @@ export default {
       });
     }
 
+    async function imprimirAsiento(a) {
+      const { imprimirDocumento } = await import("../imprimir.js");
+      imprimirDocumento(ctx, { titulo: `Asiento N° ${a.numero}`, subtitulo: fmtFecha(a.fecha), tipo: "asiento", cuerpo: htmlAsiento(a, cuentas) });
+    }
+
     async function eliminar(a) {
-      if (!(await confirmar(`¿Eliminar el asiento Nº ${a.numero} (${a.descripcion})?`, { peligro: true, textoOk: "Eliminar" }))) return;
-      await ctx.db.eliminar(ruta, a.id, `Asiento ${a.numero}`);
-      toast("Asiento eliminado.");
+      const { pedirMotivo } = await import("../ui.js");
+      const motivo = await pedirMotivo(`¿Enviar el asiento Nº ${a.numero} (${a.descripcion}) a la papelera?`);
+      if (motivo === null) return;
+      await ctx.db.eliminar(ruta, a.id, `Asiento ${a.numero}`, motivo);
+      toast("Asiento enviado a la papelera.");
       await cargar();
     }
 

@@ -1,10 +1,12 @@
-import { vistaABM, insignia, boton, toast, confirmar } from "../ui.js";
+import { vistaABM, insignia, boton, toast, confirmar, pedirMotivo, opciones, icon } from "../ui.js";
 import { esc, formatearRuc, hoyISO, sumarMeses, periodoActual, calcularDV } from "../utils.js";
-import { COLECCIONES_EMPRESA, PLAN_CUENTAS_BASE, CONCEPTOS_BASE } from "../config.js";
+import { COLECCIONES_EMPRESA, PLAN_CUENTAS_BASE, CONCEPTOS_BASE, FUNCIONES_RESPONSABLE } from "../config.js";
+import { selectorImagen } from "../imagen.js";
+import { listarProfesionales } from "./responsables.js";
 import { calcularMontos, armarAsientoComprobante } from "../contabilidad.js";
 import { parametrosDe } from "../app.js";
 
-const campos = (fila) => [
+const camposBase = (fila) => [
   { tipo: "titulo", etiqueta: "Identificación" },
   { nombre: "nombre", etiqueta: "Nombre corto", requerido: true, placeholder: "Ej.: Mi Empresa" },
   { nombre: "razonSocial", etiqueta: "Razón social", requerido: true },
@@ -19,14 +21,21 @@ const campos = (fila) => [
   { nombre: "regimenIRE", etiqueta: "Régimen IRE", tipo: "select", defecto: "GENERAL", opciones: [{ value: "GENERAL", label: "IRE General" }, { value: "SIMPLE", label: "IRE Simple" }, { value: "RESIMPLE", label: "IRE Resimple" }, { value: "NO", label: "No contribuyente" }] },
   { nombre: "contribuyenteIVA", etiqueta: "", tipo: "checkbox", textoCheck: "Contribuyente de IVA", defecto: true },
   { nombre: "contribuyenteIRP", etiqueta: "", tipo: "checkbox", textoCheck: "Contribuyente de IRP", defecto: false },
-  { tipo: "titulo", etiqueta: "Responsables" },
-  { nombre: "representante", etiqueta: "Representante legal" },
-  { nombre: "rucRepresentante", etiqueta: "RUC / CI representante", tipo: "ruc", campoDv: "dvRepresentante" },
-  { nombre: "contador", etiqueta: "Contador" },
-  { nombre: "rucContador", etiqueta: "RUC contador", tipo: "ruc", campoDv: "dvContador" },
+  { tipo: "titulo", etiqueta: "Facturación electrónica (SIFEN)" },
+  { nombre: "sifen_codigoActividad", etiqueta: "Código de actividad económica", placeholder: "Ej.: 46510" },
+  { nombre: "sifen_tipoContribuyente", etiqueta: "Tipo de contribuyente", tipo: "select", opciones: [{ value: "2", label: "Persona jurídica" }, { value: "1", label: "Persona física" }], defecto: "2" },
+  { nombre: "sifen_tipoRegimen", etiqueta: "Régimen (código SIFEN)", tipo: "select", opciones: [{ value: "8", label: "8 · Régimen general / turismo" }, { value: "1", label: "1 · Régimen de turismo" }, { value: "2", label: "2 · Importador" }, { value: "3", label: "3 · Exportador" }, { value: "4", label: "4 · Maquila" }, { value: "5", label: "5 · Ley N° 60/90" }, { value: "6", label: "6 · Pequeño productor" }, { value: "7", label: "7 · Mediano productor" }], defecto: "8" },
+  { nombre: "sifen_timbradoFecha", etiqueta: "Inicio de vigencia del timbrado electrónico", tipo: "date" },
+  { nombre: "sifen_departamento", etiqueta: "Departamento (código)", placeholder: "1 = Capital" },
+  { nombre: "sifen_distrito", etiqueta: "Distrito (código)" },
+  { nombre: "sifen_ciudad", etiqueta: "Ciudad (código)" },
+  { nombre: "sifen_ciudadDescripcion", etiqueta: "Ciudad (nombre)", mayusculas: true },
   { nombre: "activo", etiqueta: "", tipo: "checkbox", textoCheck: "Empresa activa", defecto: true },
   { nombre: "sembrarPlan", etiqueta: "", tipo: "checkbox", textoCheck: "Cargar plan de cuentas y conceptos base", defecto: true, oculto: Boolean(fila) },
 ];
+
+const campos = (fila) =>
+  camposBase(fila).map((c) => (c.nombre?.startsWith("sifen_") && fila?.sifen?.[c.nombre.slice(6)] !== undefined ? { ...c, defecto: fila.sifen[c.nombre.slice(6)] } : c));
 
 export async function sembrarPlanBase(ctx, empresaId) {
   await ctx.db.guardarLote(`empresas/${empresaId}/cuentas`, PLAN_CUENTAS_BASE.map((c) => ({ ...c, id: c.cuenta.replace(/\./g, "_") })));
@@ -37,10 +46,55 @@ export async function eliminarEmpresaCompleta(ctx, empresaId) {
   const orden = ["auditoria", ...COLECCIONES_EMPRESA.filter((c) => c !== "auditoria")];
   for (const col of orden) {
     const ruta = `empresas/${empresaId}/${col}`;
-    const docs = await ctx.db.listar(ruta, { fresco: true });
+    const docs = await ctx.db.listar(ruta, { fresco: true, incluirEliminados: true });
     if (docs.length) await ctx.db.eliminarLote(ruta, docs.map((d) => d.id));
   }
-  await ctx.db.eliminar("empresas", empresaId);
+  await ctx.db.purgar("empresas", empresaId, "empresa completa");
+}
+
+// Editor de responsables dentro de la ficha de empresa: elige de la lista única de profesionales.
+function editorResponsables(caja, profesionales, inicial, soloLectura) {
+  let lista = (inicial || []).map((r) => ({ ...r }));
+  const pintar = () => {
+    caja.innerHTML = `
+      <div class="lista-responsables">
+        ${lista.length ? "" : '<p class="ayuda">Sin responsables asignados.</p>'}
+        ${lista.map((r, i) => `
+          <div class="fila-responsable">
+            <select data-i="${i}" data-c="profesionalId" ${soloLectura ? "disabled" : ""}>${opciones(profesionales.map((p) => ({ value: p.id, label: `${p.nombre}${p.registro ? ` · Reg. ${p.registro}` : ""}` })), r.profesionalId, { vacio: "— Elegir —" })}</select>
+            <select data-i="${i}" data-c="funcion" ${soloLectura ? "disabled" : ""}>${opciones(FUNCIONES_RESPONSABLE, r.funcion)}</select>
+            <input data-i="${i}" data-c="cargo" placeholder="Cargo a imprimir (opcional)" value="${esc(r.cargo || "")}" ${soloLectura ? "readonly" : ""}>
+            ${soloLectura ? "" : `<button type="button" class="btn-icon peligro" data-quitar="${i}" title="Quitar">${icon("x")}</button>`}
+          </div>`).join("")}
+        ${soloLectura ? "" : `<div class="fila-botones"><button type="button" class="btn btn-secundario btn-chico" data-agregar>${icon("plus")}<span>Agregar responsable</span></button><a class="btn btn-fantasma btn-chico" href="#/responsables">${icon("pen")}<span>Administrar lista y firmas</span></a></div>`}
+      </div>`;
+  };
+  caja.addEventListener("change", (e) => {
+    const i = e.target.dataset.i;
+    if (i === undefined) return;
+    lista[Number(i)][e.target.dataset.c] = e.target.value;
+    if (e.target.dataset.c === "profesionalId") {
+      const p = profesionales.find((x) => x.id === e.target.value);
+      if (p?.funcion) lista[Number(i)].funcion = p.funcion;
+      pintar();
+    }
+  });
+  caja.addEventListener("input", (e) => {
+    if (e.target.dataset.c === "cargo") lista[Number(e.target.dataset.i)].cargo = e.target.value;
+  });
+  caja.addEventListener("click", (e) => {
+    if (e.target.closest("[data-agregar]")) {
+      lista.push({ profesionalId: "", funcion: lista.some((r) => r.funcion === "contador") ? "representante" : "contador", cargo: "" });
+      pintar();
+    }
+    const q = e.target.closest("[data-quitar]");
+    if (q) {
+      lista.splice(Number(q.dataset.quitar), 1);
+      pintar();
+    }
+  });
+  pintar();
+  return () => lista.filter((r) => r.profesionalId);
 }
 
 export async function sembrarDemo(ctx) {
@@ -131,7 +185,32 @@ export async function sembrarDemo(ctx) {
 export default {
   async render(contenedor, ctx) {
     let sembrar = false;
+    const profesionales = await listarProfesionales(ctx).catch(() => []);
+    const nombreProf = new Map(profesionales.map((p) => [p.id, p.nombre]));
     vistaABM(contenedor, ctx, {
+      permisoCrear: "empresas",
+      permisoEditar: "empresas",
+      extraForm: () => `<div class="form-titulo span-full">Logo y responsables</div><div class="span-2" data-logo></div><div class="span-2" data-responsables></div>`,
+      alMontarForm: async (form, fila) => {
+        form._logoId = fila?.logoId || "";
+        form._leerResponsables = editorResponsables(form.querySelector("[data-responsables]"), profesionales, fila?.responsables, !ctx.puede("empresas"));
+        await selectorImagen(form.querySelector("[data-logo]"), {
+          db: ctx.db,
+          id: form._logoId,
+          tipo: "logo",
+          titulo: "Logo de la empresa",
+          ayuda: "Aparece en el membrete de reportes y documentos. Se convierte a PNG.",
+          soloLectura: !ctx.puede("empresas"),
+          alCambiar: async (id) => {
+            form._logoId = id;
+            if (fila?.id) await ctx.db.guardar("empresas", { logoId: id }, fila.id);
+          },
+        });
+      },
+      validarDuplicado: (datos, fila, filas) => {
+        const otra = filas.find((e) => e.id !== fila?.id && String(e.ruc) === String(datos.ruc));
+        return otra ? `Ya existe la empresa "${otra.nombre}" con el RUC ${formatearRuc(otra.ruc, otra.dv)}.` : "";
+      },
       titulo: "Empresas",
       subtitulo: "Contribuyentes que administrás. Cada empresa tiene sus propios datos, plan de cuentas y parámetros.",
       tituloRegistro: "empresa",
@@ -144,12 +223,22 @@ export default {
         { titulo: "Nombre", campo: "nombre", formato: (v, f) => `<strong>${esc(v)}</strong>${f.id === ctx.empresa?.id ? ` ${insignia("Activa", "acento")}` : ""}` },
         { titulo: "Razón social", campo: "razonSocial" },
         { titulo: "RUC", valor: (f) => formatearRuc(f.ruc, f.dv) },
+        { titulo: "Responsables", valor: (f) => (f.responsables || []).map((r) => nombreProf.get(r.profesionalId)).filter(Boolean).join(", ") || [f.contador, f.representante].filter(Boolean).join(", "), formato: (v) => (v ? esc(v) : '<span class="ayuda">—</span>') },
         { titulo: "Régimen", valor: (f) => [f.contribuyenteIVA !== false ? "IVA" : "", f.regimenIRE && f.regimenIRE !== "NO" ? `IRE ${f.regimenIRE}` : "", f.contribuyenteIRP ? "IRP" : ""].filter(Boolean).join(" · ") },
         { titulo: "Estado", valor: (f) => (f.activo === false ? "Inactiva" : "Activa"), formato: (v) => insignia(v, v === "Activa" ? "ok" : "neutro") },
       ],
-      normalizarAntes: async (datos, fila) => {
+      normalizarAntes: async (datos, fila, filas, form) => {
         const { sembrarPlan, ...resto } = datos;
         resto.razonSocial = resto.razonSocial.toUpperCase();
+        resto.sifen = { ...(fila?.sifen || {}) };
+        for (const k of Object.keys(resto)) {
+          if (k.startsWith("sifen_")) {
+            resto.sifen[k.slice(6)] = resto[k];
+            delete resto[k];
+          }
+        }
+        if (form?._leerResponsables) resto.responsables = form._leerResponsables();
+        if (form) resto.logoId = form._logoId || "";
         if (!fila) resto.parametros = {};
         sembrar = Boolean(sembrarPlan) && !fila;
         return resto;
@@ -162,11 +251,11 @@ export default {
         await ctx.recargarEmpresas(fila ? ctx.empresa?.id : guardada.id);
       },
       antesDeEliminar: async (fila) => {
-        const ok = await confirmar(`Se eliminará "${fila.nombre}" con TODOS sus comprobantes, asientos, personas y demás datos. Te recomendamos exportar un respaldo antes.`, { titulo: "Eliminar empresa", peligro: true, textoOk: "Entiendo, continuar" });
-        if (!ok) return true;
-        await eliminarEmpresaCompleta(ctx, fila.id);
+        const motivo = await pedirMotivo(`"${fila.nombre}" dejará de verse, con todos sus datos intactos. Un administrador puede restaurarla o borrarla definitivamente desde la Papelera.`, { titulo: "Enviar empresa a la papelera" });
+        if (motivo === null) return true;
+        await ctx.db.eliminar("empresas", fila.id, fila.nombre, motivo);
         await ctx.recargarEmpresas();
-        toast("Empresa eliminada.");
+        toast("Empresa enviada a la papelera.");
         ctx.refrescar();
         return true;
       },

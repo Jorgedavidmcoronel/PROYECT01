@@ -61,7 +61,7 @@ export default {
     const desdeDefecto = inicioEj <= ctx.periodo ? inicioEj : sumarMeses(inicioEj, -12);
     const rango = { desde: desdeDefecto, hasta: ctx.periodo };
     contenedor.innerHTML = `
-      ${encabezado("Reportes", `${esc(ctx.empresa.nombre)} · RUC ${esc(ctx.empresa.ruc)}-${esc(ctx.empresa.dv ?? "")}`, boton("Imprimir", { icono: "file", accion: "imprimir" }))}
+      ${encabezado("Reportes", `${esc(ctx.empresa.nombre)} · RUC ${esc(ctx.empresa.ruc)}-${esc(ctx.empresa.dv ?? "")}`, boton("Imprimir", { icono: "printer", accion: "imprimir" }))}
       <div class="tabs tabs-scroll">${PESTANAS.map((p) => `<button class="tab" data-tab="${p.id}">${icon(p.icono)}<span>${esc(p.texto)}</span></button>`).join("")}</div>
       <div data-reporte></div>`;
     const zona = contenedor.querySelector("[data-reporte]");
@@ -359,17 +359,39 @@ export default {
       },
 
       async auditoria() {
-        const registros = (await ctx.db.listar(ctx.rutaEmpresa("auditoria"), { fresco: true })).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 1000);
-        zona.innerHTML = `<div class="card" data-tabla></div>`;
-        renderTabla(zona.querySelector("[data-tabla]"), {
+        const todos = (await ctx.db.listar(ctx.rutaEmpresa("auditoria"), { fresco: true })).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+        const usuarios = [...new Set(todos.map((r) => r.usuario).filter(Boolean))].sort();
+        const filtro = { usuario: "", operacion: "" };
+        zona.innerHTML = `
+          <div class="filtros card">
+            <label>Usuario <select data-f="usuario"><option value="">Todos</option>${opciones(usuarios)}</select></label>
+            <label>Operación <select data-f="operacion"><option value="">Todas</option>${opciones(["alta", "modificación", "baja", "restauración", "borrado definitivo"])}</select></label>
+            <span class="ayuda">Quién cargó, modificó, envió a la papelera, restauró o borró cada registro.</span>
+          </div>
+          <div data-resumen-usuarios></div>
+          <div class="card" data-tabla></div>`;
+        const resumen = () => {
+          const por = new Map();
+          for (const r of todos) {
+            const u = por.get(r.usuario) || { alta: 0, modificación: 0, baja: 0, otros: 0, ultima: r.fecha };
+            if (u[r.operacion] !== undefined) u[r.operacion]++;
+            else u.otros++;
+            por.set(r.usuario, u);
+          }
+          zona.querySelector("[data-resumen-usuarios]").innerHTML = `<div class="card"><h3 class="card-titulo">Actividad por usuario</h3><table class="tabla tabla-compacta"><thead><tr><th>Usuario</th><th class="der">Altas</th><th class="der">Cambios</th><th class="der">Bajas</th><th class="der">Otros</th><th>Última actividad</th></tr></thead><tbody>${[...por].map(([u, x]) => `<tr><td>${esc(u)}</td><td class="der num">${x.alta}</td><td class="der num">${x["modificación"]}</td><td class="der num">${x.baja}</td><td class="der num">${x.otros}</td><td>${fmtFechaHora(x.ultima)}</td></tr>`).join("")}</tbody></table></div>`;
+        };
+        resumen();
+        const registros = () => todos.filter((r) => (!filtro.usuario || r.usuario === filtro.usuario) && (!filtro.operacion || r.operacion === filtro.operacion)).slice(0, 2000);
+        zona.querySelectorAll("[data-f]").forEach((sel) => sel.addEventListener("change", () => { filtro[sel.dataset.f] = sel.value; tabla.setFilas(registros()); }));
+        const tabla = renderTabla(zona.querySelector("[data-tabla]"), {
           columnas: [
             { titulo: "Fecha", campo: "fecha", formato: fmtFechaHora },
             { titulo: "Usuario", campo: "usuario" },
-            { titulo: "Operación", campo: "operacion", formato: (v) => insignia(v, v === "baja" ? "error" : v === "alta" ? "ok" : "info") },
+            { titulo: "Operación", campo: "operacion", formato: (v) => insignia(v, v === "baja" || v === "borrado definitivo" ? "error" : v === "alta" || v === "restauración" ? "ok" : "info") },
             { titulo: "Módulo", campo: "coleccion" },
             { titulo: "Detalle", campo: "resumen" },
           ],
-          filas: registros,
+          filas: registros(),
           vacio: ctx.params.auditoria === false ? "La auditoría está desactivada en Configuración → Parámetros." : "Sin registros de auditoría.",
         });
       },
@@ -392,7 +414,13 @@ export default {
         pintar();
       })
     );
-    contenedor.querySelector('[data-accion="imprimir"]').addEventListener("click", () => window.print());
+    contenedor.querySelector('[data-accion="imprimir"]').addEventListener("click", async () => {
+      const { imprimirVista } = await import("../imprimir.js");
+      const p = PESTANAS.find((x) => x.id === pestana);
+      const conRango = ["mayor", "balance", "resultados", "general"].includes(pestana);
+      const sub = conRango ? `${fmtPeriodo(rango.desde)} a ${fmtPeriodo(rango.hasta)}` : fmtPeriodo(ctx.periodo);
+      imprimirVista(ctx, zona, { titulo: p.texto, subtitulo: esc(sub), tipo: pestana === "mayor" ? "libro" : pestana === "auditoria" ? "listado" : "reporte" });
+    });
     await pintar();
   },
 };

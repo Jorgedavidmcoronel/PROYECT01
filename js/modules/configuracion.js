@@ -1,16 +1,21 @@
-import { encabezado, boton, toast, icon, el, renderCampos, conectarCampos, leerCampos, vistaABM, confirmar, cargando, insignia, opciones } from "../ui.js";
+import { encabezado, boton, toast, icon, el, renderCampos, conectarCampos, leerCampos, vistaABM, confirmar, cargando, insignia, opciones, renderTabla, abrirFormulario } from "../ui.js";
 import { esc, compararCuentas, descargarJSON, leerArchivoTexto, fmtFechaHora } from "../utils.js";
-import { APP, COLECCIONES_EMPRESA, PARAMETROS_DEFECTO, IA_PROVEEDORES, ACENTOS, RG90_COLUMNAS } from "../config.js";
-import { cargarConfigIA, guardarConfigIA, preguntarIA } from "../ai.js";
+import { APP, COLECCIONES_EMPRESA, PARAMETROS_DEFECTO, IA_PROVEEDORES, IA_TAREAS, ACENTOS, RG90_COLUMNAS, PERMISOS, FUNCIONES_RESPONSABLE, TIPOS_DOCUMENTO_IMPRESION } from "../config.js";
+import { cargarConfigIA, guardarConfigIA, preguntarIA, listarModelos } from "../ai.js";
+import { selectorImagen } from "../imagen.js";
+import { configImpresion, configEstudio, imprimirDocumento } from "../imprimir.js";
+import { configSifen, puente as puenteSifen } from "../sifen.js";
 import { guardarConfigFirebase, borrarConfigFirebase, obtenerConfigFirebase, firebaseConfig, configuracionValida } from "../firebase-config.js";
 
 const PESTANAS = [
   { id: "parametros", texto: "Parámetros", icono: "settings", empresa: true },
   { id: "catalogos", texto: "Catálogos", icono: "list" },
   { id: "rg90", texto: "RG 90", icono: "upload" },
+  { id: "membrete", texto: "Membrete e impresión", icono: "printer" },
   { id: "ia", texto: "Inteligencia artificial", icono: "sparkles" },
+  { id: "integraciones", texto: "Integraciones (SIFEN)", icono: "link" },
+  { id: "usuarios", texto: "Usuarios y permisos", icono: "shield" },
   { id: "apariencia", texto: "Apariencia", icono: "palette" },
-  { id: "acceso", texto: "Acceso", icono: "shield" },
   { id: "datos", texto: "Datos y respaldo", icono: "database" },
 ];
 
@@ -75,10 +80,12 @@ function editorLista(zona, { titulo, descripcion = "", columnas, filas, alGuarda
 export default {
   async render(contenedor, ctx) {
     const pedido = location.hash.includes("?") ? location.hash.split("?")[1] : "";
-    let pestana = PESTANAS.some((p) => p.id === pedido) ? pedido : sessionStorage.getItem("p01:config") || (ctx.empresa ? "parametros" : "apariencia");
+    const guardada = sessionStorage.getItem("p01:config");
+    let pestana = PESTANAS.some((p) => p.id === pedido) ? pedido : PESTANAS.some((p) => p.id === guardada) ? guardada : ctx.empresa ? "parametros" : "apariencia";
+    if (pestana === "acceso") pestana = "usuarios";
     contenedor.innerHTML = `
       ${encabezado("Configuración", "Todo lo ajustable del sistema: parámetros contables, catálogos, RG 90, IA, apariencia, accesos y respaldos.")}
-      <div class="tabs tabs-scroll">${PESTANAS.map((p) => `<button class="tab" data-tab="${p.id}">${icon(p.icono)}<span>${esc(p.texto)}</span></button>`).join("")}</div>
+      <div class="tabs tabs-scroll">${PESTANAS.filter((p) => p.id !== "usuarios" || ctx.puede("usuarios") || ctx.db.modo === "local").map((p) => `<button class="tab" data-tab="${p.id}">${icon(p.icono)}<span>${esc(p.texto)}</span></button>`).join("")}</div>
       <div data-zona></div>`;
     const zona = contenedor.querySelector("[data-zona]");
 
@@ -297,61 +304,334 @@ export default {
 
       async ia() {
         const cfg = await cargarConfigIA(ctx.db, ctx.usuario);
-        const prov = IA_PROVEEDORES[cfg.proveedor] || IA_PROVEEDORES.gemini;
-        const campos = [
-          { nombre: "proveedor", etiqueta: "Proveedor", tipo: "select", requerido: true, opciones: Object.entries(IA_PROVEEDORES).map(([k, v]) => ({ value: k, label: v.nombre })) },
-          { nombre: "modelo", etiqueta: "Modelo", tipo: "datalist", requerido: true, opciones: prov.modelos.map((m) => ({ value: m, label: m })) },
-          { nombre: "apiKey", etiqueta: "Clave de API", tipo: "password", ancho: 2, placeholder: "Pegá aquí tu clave", ayuda: prov.ayuda },
-          { nombre: "endpoint", etiqueta: "URL base (opcional)", ancho: 2, placeholder: prov.endpoint, ayuda: "Dejalo vacío para usar la URL oficial del proveedor." },
-          { nombre: "temperatura", etiqueta: "Creatividad (0 = precisa, 1 = creativa)", tipo: "numero", min: 0, max: 1, paso: 0.1 },
-          { nombre: "guardarEn", etiqueta: "Guardar la clave en", tipo: "select", opciones: [{ value: "navegador", label: "Sólo este navegador (recomendado)" }, ...(ctx.db.modo === "firebase" ? [{ value: "cuenta", label: "Mi cuenta (privado, sincronizado)" }] : [])] },
-          { nombre: "instrucciones", etiqueta: "Instrucciones del asistente", tipo: "textarea", filas: 4, ancho: "full" },
-        ];
-        zona.innerHTML = "";
-        const form = el(`<form class="card form-grid" novalidate>
-          <div class="span-full alerta alerta-info">${icon("key")}<span>La clave se usa directamente desde tu navegador hacia el proveedor elegido; nunca se publica en GitHub. Con “Mi cuenta” se guarda en Firestore en una ruta que sólo tu usuario puede leer.</span></div>
-          ${renderCampos(campos, cfg)}
-          <div class="span-full fila-botones fin">${boton("Probar conexión", { icono: "sparkles", accion: "probar" })}${boton("Guardar", { icono: "check", clase: "btn-primario", accion: "guardar" })}</div>
-          <div class="span-full" data-resultado></div>
-        </form>`);
-        zona.appendChild(form);
-        conectarCampos(form);
-        const apiInput = form.querySelector('[name="apiKey"]');
-        const envoltura = el('<div class="con-boton"></div>');
-        apiInput.before(envoltura);
-        envoltura.appendChild(apiInput);
-        envoltura.insertAdjacentHTML("beforeend", `<button type="button" class="btn-icon ver-clave" title="Mostrar u ocultar">${icon("eye")}</button>`);
-        form.querySelector(".ver-clave").addEventListener("click", () => (apiInput.type = apiInput.type === "password" ? "text" : "password"));
-        form.querySelector('[name="proveedor"]').addEventListener("change", (e) => {
-          const p = IA_PROVEEDORES[e.target.value];
-          form.querySelector('[name="modelo"]').value = p.modelos[0] || "";
-          form.querySelector("#dl_modelo").innerHTML = p.modelos.map((m) => `<option value="${esc(m)}"></option>`).join("");
-          form.querySelector('[name="endpoint"]').placeholder = p.endpoint;
-          const ayuda = form.querySelector('[name="apiKey"]').closest(".campo").querySelector(".ayuda");
-          if (ayuda) ayuda.textContent = p.ayuda;
+        let perfiles = cfg.perfiles.map((p) => ({ ...p }));
+        const tareas = { ...cfg.tareas };
+        zona.innerHTML = `
+          <div class="card">
+            <div class="alerta alerta-info">${icon("key")}<span>Podés tener varias conexiones (por ejemplo Gemini gratis para el chat y Claude para leer PDF) y elegir cuál usa cada tarea. Las claves se usan directo desde tu navegador hacia el proveedor; nunca se publican en GitHub. Con “Mi cuenta” se guardan en Firestore en una ruta que sólo tu usuario puede leer.</span></div>
+            <div class="card-cabecera"><h3 class="card-titulo">Conexiones</h3><div class="fila-botones">${boton("Agregar conexión", { icono: "plus", accion: "agregar" })}</div></div>
+            <div data-perfiles></div>
+          </div>
+          <div class="card form-grid" data-generales>
+            <h3 class="card-titulo span-full">Qué conexión usa cada tarea</h3>
+            <div data-tareas class="span-full grid-2"></div>
+            <div class="campo"><label>Guardar las claves en</label><select data-g="guardarEn">${opciones([{ value: "navegador", label: "Sólo este navegador (recomendado)" }, ...(ctx.db.modo === "firebase" ? [{ value: "cuenta", label: "Mi cuenta (privado, sincronizado)" }] : [])], cfg.guardarEn)}</select></div>
+            <div class="campo span-full"><label>Instrucciones generales para la IA</label><textarea rows="4" data-g="instrucciones">${esc(cfg.instrucciones)}</textarea></div>
+            <div class="span-full fila-botones fin">${boton("Guardar configuración de IA", { icono: "check", clase: "btn-primario", accion: "guardar" })}</div>
+          </div>`;
+        const zp = zona.querySelector("[data-perfiles]");
+        const pintarTareas = () => {
+          zona.querySelector("[data-tareas]").innerHTML = IA_TAREAS.map((t) => `<div class="campo"><label>${esc(t.nombre)}</label><select data-tarea="${t.id}">${opciones(perfiles.map((p) => ({ value: p.id, label: `${p.nombre} · ${IA_PROVEEDORES[p.proveedor]?.nombre || p.proveedor} · ${p.modelo}` })), tareas[t.id])}</select><small class="ayuda">${esc(t.ayuda)}</small></div>`).join("");
+          zona.querySelectorAll("[data-tarea]").forEach((s) => s.addEventListener("change", () => (tareas[s.dataset.tarea] = s.value)));
+        };
+        const pintarPerfiles = () => {
+          zp.innerHTML = perfiles.map((p, i) => {
+            const prov = IA_PROVEEDORES[p.proveedor] || IA_PROVEEDORES.gemini;
+            const modelos = [...new Set([...(p._modelosRemotos || []), ...prov.modelos, p.modelo].filter(Boolean))];
+            return `
+            <div class="perfil-ia" data-i="${i}">
+              <div class="form-grid">
+                <div class="campo"><label>Nombre</label><input data-c="nombre" value="${esc(p.nombre)}"></div>
+                <div class="campo"><label>Proveedor</label><select data-c="proveedor">${opciones(Object.entries(IA_PROVEEDORES).map(([k, v]) => ({ value: k, label: v.nombre })), p.proveedor)}</select></div>
+                <div class="campo"><label>Modelo</label><select data-c="modelo">${opciones(modelos.map((m) => ({ value: m, label: m })), p.modelo)}<option value="__otro">Otro (escribir)…</option></select></div>
+                <div class="campo"><label>Clave de API</label><div class="con-boton"><input type="password" data-c="apiKey" value="${esc(p.apiKey || "")}" placeholder="${prov.sinClave ? "No requiere clave" : "Pegá aquí tu clave"}" autocomplete="off"><button type="button" class="btn-icon ver-clave" data-ver title="Mostrar u ocultar">${icon("eye")}</button></div><small class="ayuda">${esc(prov.ayuda)}${prov.pdf ? " Lee imágenes y PDF." : ""}</small></div>
+                <div class="campo span-2"><label>URL base (opcional)</label><input data-c="endpoint" value="${esc(p.endpoint || "")}" placeholder="${esc(prov.endpoint)}"></div>
+                <div class="campo"><label>Creatividad (0 a 1)</label><input type="number" min="0" max="1" step="0.1" data-c="temperatura" value="${esc(p.temperatura ?? 0.3)}"></div>
+                <div class="campo"><label>Máx. tokens de respuesta</label><input type="number" min="256" step="256" data-c="maxTokens" value="${esc(p.maxTokens || 4096)}"></div>
+              </div>
+              <div class="fila-botones">
+                ${boton("Ver modelos disponibles", { icono: "list", accion: `modelos:${i}`, titulo: "Consulta al proveedor la lista de modelos de tu clave" })}
+                ${boton("Probar", { icono: "sparkles", accion: `probar:${i}` })}
+                ${perfiles.length > 1 ? boton("Quitar", { icono: "trash", accion: `quitar:${i}`, clase: "btn-fantasma" }) : ""}
+              </div>
+              <div data-res="${i}"></div>
+            </div>`;
+          }).join("");
+          pintarTareas();
+        };
+        zp.addEventListener("input", (e) => {
+          const c = e.target.dataset.c;
+          if (!c || c === "proveedor" || c === "modelo") return;
+          const p = perfiles[Number(e.target.closest("[data-i]").dataset.i)];
+          p[c] = ["temperatura", "maxTokens"].includes(c) ? Number(e.target.value) : e.target.value;
         });
-        const leer = () => ({ ...cfg, ...leerCampos(form, campos), temperatura: Number(form.querySelector('[name="temperatura"]').value) || 0 });
-        form.addEventListener("submit", (e) => e.preventDefault());
-        form.querySelector('[data-accion="guardar"]').addEventListener("click", async () => {
+        zp.addEventListener("change", (e) => {
+          const c = e.target.dataset.c;
+          const i = Number(e.target.closest("[data-i]")?.dataset.i);
+          if (c === "proveedor") {
+            perfiles[i].proveedor = e.target.value;
+            perfiles[i].modelo = IA_PROVEEDORES[e.target.value].modelos[0] || "";
+            perfiles[i]._modelosRemotos = [];
+            pintarPerfiles();
+          } else if (c === "modelo") {
+            if (e.target.value === "__otro") {
+              const m = prompt("Nombre exacto del modelo:", perfiles[i].modelo || "");
+              if (m) perfiles[i].modelo = m.trim();
+              pintarPerfiles();
+            } else perfiles[i].modelo = e.target.value;
+            pintarTareas();
+          } else if (c === "nombre") pintarTareas();
+        });
+        zona.addEventListener("click", async (e) => {
+          if (e.target.closest("[data-ver]")) {
+            const inp = e.target.closest(".con-boton").querySelector("input");
+            inp.type = inp.type === "password" ? "text" : "password";
+            return;
+          }
+          const b = e.target.closest("[data-accion]");
+          if (!b) return;
+          const [accion, idx] = b.dataset.accion.split(":");
+          const i = Number(idx);
+          const res = zona.querySelector(`[data-res="${i}"]`);
           try {
-            await guardarConfigIA(ctx.db, ctx.usuario, leer());
-            toast("Configuración de IA guardada.");
+            if (accion === "agregar") {
+              perfiles.push({ id: `p${Date.now().toString(36)}`, nombre: `Conexión ${perfiles.length + 1}`, proveedor: "openai", modelo: IA_PROVEEDORES.openai.modelos[0], apiKey: "", endpoint: "", temperatura: 0.3, maxTokens: 4096 });
+              pintarPerfiles();
+            } else if (accion === "quitar") {
+              const quitado = perfiles.splice(i, 1)[0];
+              for (const k of Object.keys(tareas)) if (tareas[k] === quitado.id) tareas[k] = perfiles[0].id;
+              pintarPerfiles();
+            } else if (accion === "modelos") {
+              res.innerHTML = cargando("Consultando modelos…");
+              const lista = await listarModelos(perfiles[i]);
+              perfiles[i]._modelosRemotos = lista.map((m) => m.id).sort();
+              pintarPerfiles();
+              zona.querySelector(`[data-res="${i}"]`).innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>${lista.length} modelos disponibles con esta clave. Ya están en la lista “Modelo”.</span></div>`;
+            } else if (accion === "probar") {
+              res.innerHTML = cargando("Consultando al proveedor…");
+              const r = await preguntarIA({ ...perfiles[i], instrucciones: "" }, [{ rol: "usuario", texto: "Respondé sólo con: Conexión correcta. Luego, en una línea, decí qué modelo sos." }]);
+              res.innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>${esc(r.slice(0, 300))}</span></div>`;
+            } else if (accion === "guardar") {
+              const g = (k) => zona.querySelector(`[data-g="${k}"]`).value;
+              if (perfiles.some((p) => !p.modelo)) throw new Error("Cada conexión necesita un modelo.");
+              const limpio = perfiles.map(({ _modelosRemotos, ...p }) => p);
+              await guardarConfigIA(ctx.db, ctx.usuario, { perfiles: limpio, tareas, guardarEn: g("guardarEn"), instrucciones: g("instrucciones") });
+              toast("Configuración de IA guardada.");
+            }
+          } catch (err) {
+            if (res) res.innerHTML = `<div class="alerta alerta-error">${icon("alert")}<span>${esc(err.message)}</span></div>`;
+            else toast(err, "error", 7000);
+          }
+        });
+        pintarPerfiles();
+      },
+
+      async membrete() {
+        const est = configEstudio(ctx);
+        const imp = configImpresion(ctx);
+        const editable = ctx.puede("responsables") || ctx.puede("configurar");
+        const camposEstudio = [
+          { tipo: "titulo", etiqueta: "Estudio contable que presta el servicio" },
+          { nombre: "nombre", etiqueta: "Nombre del estudio", ancho: 2 },
+          { nombre: "ruc", etiqueta: "RUC", tipo: "ruc" },
+          { nombre: "telefono", etiqueta: "Teléfono" },
+          { nombre: "direccion", etiqueta: "Dirección", ancho: 2 },
+          { nombre: "email", etiqueta: "Correo", tipo: "email" },
+          { nombre: "web", etiqueta: "Sitio web" },
+          { nombre: "pieTexto", etiqueta: "Texto del pie de página", tipo: "textarea", ancho: "full", filas: 2, placeholder: "Ej.: Documento preparado por … · Asesoría contable e impositiva" },
+        ];
+        const camposImp = [
+          { tipo: "titulo", etiqueta: "Formato de impresión" },
+          { nombre: "papel", etiqueta: "Papel", tipo: "select", opciones: ["A4", "Carta", "Oficio", "Legal"] },
+          { nombre: "orientacion", etiqueta: "Orientación por defecto", tipo: "select", opciones: [{ value: "vertical", label: "Vertical" }, { value: "horizontal", label: "Horizontal" }] },
+          { nombre: "margen", etiqueta: "Margen (mm)", tipo: "numero", min: 5, max: 40 },
+          { nombre: "tamanoLetra", etiqueta: "Tamaño de letra (pt)", tipo: "numero", min: 7, max: 14 },
+          { nombre: "colorEncabezado", etiqueta: "Color de títulos", tipo: "color" },
+          { nombre: "mostrarLogoEmpresa", tipo: "checkbox", textoCheck: "Logo de la empresa en el membrete" },
+          { nombre: "mostrarMembreteEstudio", tipo: "checkbox", textoCheck: "Nombre del estudio arriba" },
+          { nombre: "mostrarPie", tipo: "checkbox", textoCheck: "Pie de página del estudio" },
+          { nombre: "mostrarNumeroPagina", tipo: "checkbox", textoCheck: "Número de página" },
+          { nombre: "mostrarFechaImpresion", tipo: "checkbox", textoCheck: "Fecha de impresión" },
+          { nombre: "mostrarUsuario", tipo: "checkbox", textoCheck: "Usuario que imprime" },
+          { nombre: "mostrarRegistro", tipo: "checkbox", textoCheck: "Registro profesional bajo la firma" },
+        ];
+        zona.innerHTML = `
+          <form class="card form-grid" novalidate data-estudio>${renderCampos(camposEstudio, est)}
+            <div class="span-2" data-logo-estudio></div><div class="span-2" data-pie-imagen></div>
+          </form>
+          <form class="card form-grid" novalidate data-imp>${renderCampos(camposImp, imp)}
+            <div class="form-titulo span-full">Firmas por tipo de documento</div>
+            <div class="span-full tabla-scroll"><table class="tabla tabla-compacta"><thead><tr><th>Documento</th>${FUNCIONES_RESPONSABLE.map((f) => `<th>${esc(f.label)}</th>`).join("")}</tr></thead><tbody>
+              ${TIPOS_DOCUMENTO_IMPRESION.map((t) => `<tr><td>${esc(t.nombre)}</td>${FUNCIONES_RESPONSABLE.map((f) => `<td><input type="checkbox" data-firma="${t.id}:${f.value}" ${(imp.firmas[t.id] || []).includes(f.value) ? "checked" : ""}></td>`).join("")}</tr>`).join("")}
+            </tbody></table><small class="ayuda">Se pueden cambiar en cada impresión. Las firmas y registros se cargan en Responsables y firmas; cada empresa elige sus responsables en su ficha.</small></div>
+            ${editable ? `<div class="span-full fila-botones fin">${ctx.empresa ? boton("Vista previa", { icono: "eye", accion: "previa" }) : ""}${boton("Guardar membrete e impresión", { icono: "check", clase: "btn-primario", accion: "guardar" })}</div>` : ""}
+          </form>`;
+        const fEst = zona.querySelector("[data-estudio]");
+        const fImp = zona.querySelector("[data-imp]");
+        conectarCampos(fEst);
+        conectarCampos(fImp);
+        let logoId = est.logoId;
+        let pieImagenId = est.pieImagenId;
+        await selectorImagen(zona.querySelector("[data-logo-estudio]"), { db: ctx.db, id: logoId, tipo: "logo", titulo: "Logo del estudio", ayuda: "Se usa en el pie y arriba de cada hoja.", soloLectura: !editable, alCambiar: async (id) => { logoId = id; await ctx.guardarConfigGeneral({ estudio: { ...configEstudio(ctx), logoId: id } }); } });
+        await selectorImagen(zona.querySelector("[data-pie-imagen]"), { db: ctx.db, id: pieImagenId, tipo: "pie", titulo: "Imagen de pie de página (opcional)", ayuda: "Banda completa con tus datos; reemplaza al texto del pie.", maxAncho: 1600, maxAlto: 200, soloLectura: !editable, alCambiar: async (id) => { pieImagenId = id; await ctx.guardarConfigGeneral({ estudio: { ...configEstudio(ctx), pieImagenId: id } }); } });
+        const leer = () => {
+          const e = leerCampos(fEst, camposEstudio);
+          const i = leerCampos(fImp, camposImp);
+          const firmas = {};
+          for (const t of TIPOS_DOCUMENTO_IMPRESION) firmas[t.id] = FUNCIONES_RESPONSABLE.map((f) => f.value).filter((f) => fImp.querySelector(`[data-firma="${t.id}:${f}"]`).checked);
+          return { estudio: { ...e, logoId, pieImagenId }, impresion: { ...i, margen: Number(i.margen) || 15, tamanoLetra: Number(i.tamanoLetra) || 10, firmas } };
+        };
+        zona.querySelector('[data-accion="guardar"]')?.addEventListener("click", async (ev) => {
+          ev.preventDefault();
+          try {
+            await ctx.guardarConfigGeneral(leer());
+            toast("Membrete e impresión guardados.");
+          } catch (err) {
+            toast(err, "error");
+          }
+        });
+        zona.querySelector('[data-accion="previa"]')?.addEventListener("click", async (ev) => {
+          ev.preventDefault();
+          await ctx.guardarConfigGeneral(leer());
+          imprimirDocumento(ctx, { titulo: "Documento de ejemplo", subtitulo: "Vista previa del membrete", tipo: "reporte", cuerpo: `<table class="tabla"><thead><tr><th>Concepto</th><th class="der">Importe</th></tr></thead><tbody><tr><td>Ventas gravadas 10%</td><td class="der num">10.000.000</td></tr><tr><td>IVA débito</td><td class="der num">909.091</td></tr></tbody><tfoot><tr><td>Total</td><td class="der num">10.909.091</td></tr></tfoot></table>` });
+        });
+        fEst.addEventListener("submit", (e) => e.preventDefault());
+        fImp.addEventListener("submit", (e) => e.preventDefault());
+      },
+
+      async integraciones() {
+        const s = configSifen(ctx);
+        const editable = ctx.puede("configurar");
+        const campos = [
+          { tipo: "titulo", etiqueta: "Facturación electrónica · SIFEN / e-Kuatia (DNIT)" },
+          { nombre: "modo", etiqueta: "Conexión", tipo: "select", opciones: [{ value: "ninguno", label: "Sin conexión (importar XML, CDC y QR a mano)" }, { value: "puente", label: "Puente SIFEN propio (consulta y emisión automáticas)" }] },
+          { nombre: "ambiente", etiqueta: "Ambiente", tipo: "select", opciones: [{ value: "test", label: "Pruebas (test)" }, { value: "prod", label: "Producción" }] },
+          { nombre: "urlPuente", etiqueta: "Dirección del puente", ancho: 2, placeholder: "http://localhost:8787 o https://tu-servidor" },
+          { nombre: "token", etiqueta: "Token de acceso al puente", tipo: "password", ancho: 2, ayuda: "El mismo valor que TOKEN en la configuración del puente." },
+          { nombre: "urlConsultaPublica", etiqueta: "Consulta pública e-Kuatia", ancho: 2 },
+        ];
+        zona.innerHTML = `
+          <form class="card form-grid" novalidate>
+            ${renderCampos(campos, s)}
+            <div class="span-full alerta alerta-info">${icon("info")}<span>
+              <strong>Sin servidor</strong> ya podés: importar uno o muchos XML de facturas electrónicas recibidas, pegar el CDC (se obtienen RUC, número, fecha y tipo) o leer el QR del KuDE.<br>
+              <strong>Con el puente</strong> (carpeta <code>herramientas/sifen-puente</code>, Node.js) se consulta el CDC en SIFEN y se traen todos los datos, se emiten facturas y notas de crédito electrónicas y se cancelan. El puente guarda el certificado digital (.p12) y el CSC de la empresa: nunca pasan por el navegador ni por Firestore.
+            </span></div>
+            ${editable ? `<div class="span-full fila-botones fin">${boton("Probar conexión", { icono: "bolt", accion: "probar" })}${boton("Guardar", { icono: "check", clase: "btn-primario", accion: "guardar" })}</div>` : ""}
+            <div class="span-full" data-res></div>
+          </form>`;
+        const form = zona.querySelector("form");
+        conectarCampos(form);
+        form.addEventListener("submit", (e) => e.preventDefault());
+        form.querySelector('[data-accion="guardar"]')?.addEventListener("click", async () => {
+          try {
+            await ctx.guardarConfigGeneral({ sifen: { ...configSifen(ctx), ...leerCampos(form, campos) } });
+            toast("Integración guardada.");
           } catch (e) {
             toast(e, "error");
           }
         });
-        form.querySelector('[data-accion="probar"]').addEventListener("click", async (e) => {
-          const res = form.querySelector("[data-resultado]");
-          e.currentTarget.disabled = true;
-          res.innerHTML = cargando("Consultando al proveedor…");
+        form.querySelector('[data-accion="probar"]')?.addEventListener("click", async () => {
+          const res = form.querySelector("[data-res]");
+          res.innerHTML = cargando("Probando…");
           try {
-            const r = await preguntarIA(leer(), [{ rol: "usuario", texto: "Respondé sólo con: Conexión correcta. Luego, en una línea, decí qué modelo sos." }]);
-            res.innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>${esc(r.slice(0, 300))}</span></div>`;
-          } catch (err) {
-            res.innerHTML = `<div class="alerta alerta-error">${icon("alert")}<span>${esc(err.message)}</span></div>`;
-          } finally {
-            e.currentTarget.disabled = false;
+            await ctx.guardarConfigGeneral({ sifen: { ...configSifen(ctx), ...leerCampos(form, campos) } });
+            const r = await puenteSifen.estado(ctx);
+            res.innerHTML = `<div class="alerta alerta-ok">${icon("check")}<span>Puente en línea · ambiente ${esc(r.ambiente || "")} · ${esc((r.empresas || []).length)} empresa(s) con certificado configurado.</span></div>`;
+          } catch (e) {
+            res.innerHTML = `<div class="alerta alerta-error">${icon("alert")}<span>${esc(e.message)}</span></div>`;
           }
+        });
+      },
+
+      async usuarios() {
+        if (ctx.db.modo === "local") {
+          zona.innerHTML = `<div class="card"><div class="alerta alerta-info">${icon("info")}<span>En modo local no hay control de acceso: los datos sólo existen en este navegador. Conectá Firebase en “Datos y respaldo” para trabajar en la nube con usuarios y permisos.</span></div></div>`;
+          return;
+        }
+        const admin = ctx.puede("usuarios");
+        let accesos = [];
+        try {
+          accesos = admin ? await ctx.db.listar("accesos", { fresco: true }) : [ctx.estado.miAcceso].filter(Boolean);
+        } catch (e) {
+          accesos = [];
+        }
+        const legado = ctx.estado.acceso || {};
+        const sinFicha = [...new Set([...(legado.emails || []), ...(legado.admins || [])].map((x) => String(x).toLowerCase()))].filter((m) => !accesos.some((a) => a.id === m));
+        const roles = ctx.estado.roles;
+        const nombreEmpresa = (id) => (id === "*" ? "Todas" : ctx.estado.empresas.find((e) => e.id === id)?.nombre || id);
+        zona.innerHTML = `
+          <div class="card">
+            <div class="card-cabecera"><div><h3 class="card-titulo">Usuarios con acceso</h3><p class="ayuda">Cada persona entra con su cuenta de Google. El rol define qué puede hacer y la lista de empresas, a cuáles accede. Las reglas de Firestore aplican lo mismo del lado del servidor.</p></div>
+              ${admin ? `<div class="fila-botones">${sinFicha.length ? boton(`Migrar lista anterior (${sinFicha.length})`, { icono: "refresh", accion: "migrar" }) : ""}${boton("Agregar usuario", { icono: "plus", clase: "btn-primario", accion: "nuevo" })}</div>` : ""}</div>
+            <div data-tabla></div>
+          </div>
+          <div class="card">
+            <div class="card-cabecera"><div><h3 class="card-titulo">Roles y permisos</h3><p class="ayuda">Marcá qué puede hacer cada rol. El administrador siempre puede todo. Borrar definitivamente debería quedar sólo para administradores.</p></div>${admin ? boton("Guardar roles", { icono: "check", clase: "btn-primario", accion: "roles" }) : ""}</div>
+            <div class="tabla-scroll"><table class="tabla tabla-compacta matriz-permisos"><thead><tr><th>Permiso</th>${Object.entries(roles).map(([k, r]) => `<th title="${esc(r.descripcion || "")}">${esc(r.nombre)}</th>`).join("")}</tr></thead><tbody>
+              ${PERMISOS.map((p) => `<tr><td>${esc(p.nombre)}</td>${Object.keys(roles).map((k) => `<td class="centrado"><input type="checkbox" data-perm="${k}:${p.id}" ${k === "admin" || roles[k].permisos?.[p.id] ? "checked" : ""} ${k === "admin" || !admin ? "disabled" : ""}></td>`).join("")}</tr>`).join("")}
+            </tbody></table></div>
+          </div>`;
+        renderTabla(zona.querySelector("[data-tabla]"), {
+          columnas: [
+            { titulo: "Correo", campo: "id", formato: (v, a) => `<span class="celda-doble"><strong>${esc(a.nombre || v)}</strong><span>${esc(v)}</span></span>` },
+            { titulo: "Rol", campo: "rol", formato: (v) => insignia(roles[v]?.nombre || v, v === "admin" ? "acento" : v === "consulta" ? "neutro" : "info") },
+            { titulo: "Empresas", valor: (a) => (a.empresas?.length ? a.empresas.map(nombreEmpresa).join(", ") : "Todas") },
+            { titulo: "Estado", campo: "activo", formato: (v) => insignia(v === false ? "Desactivado" : "Activo", v === false ? "error" : "ok") },
+            { titulo: "Último ingreso", campo: "ultimoIngreso", formato: (v) => (v ? fmtFechaHora(v) : '<span class="ayuda">Nunca</span>') },
+          ],
+          filas: accesos.sort((a, b) => String(a.id).localeCompare(String(b.id))),
+          vacio: "Todavía no hay fichas de usuario. Usá «Migrar lista anterior» o «Agregar usuario».",
+          acciones: admin ? [{ icono: "edit", titulo: "Editar", onClick: (a) => editarUsuario(a) }, { icono: "trash", titulo: "Quitar acceso", peligro: true, onClick: (a) => quitarUsuario(a) }] : [],
+          alClick: admin ? (a) => editarUsuario(a) : undefined,
+        });
+
+        function editarUsuario(a = null) {
+          const campos = [
+            { nombre: "email", etiqueta: "Correo de Google", tipo: "email", requerido: true, soloLectura: Boolean(a) },
+            { nombre: "nombre", etiqueta: "Nombre" },
+            { nombre: "rol", etiqueta: "Rol", tipo: "select", requerido: true, opciones: Object.entries(roles).map(([k, r]) => ({ value: k, label: `${r.nombre} · ${r.descripcion || ""}` })) },
+            { nombre: "activo", tipo: "checkbox", textoCheck: "Acceso activo", defecto: true },
+          ];
+          const marcadas = a?.empresas?.length ? a.empresas : ["*"];
+          abrirFormulario({
+            titulo: a ? "Editar usuario" : "Agregar usuario",
+            campos,
+            valores: a ? { ...a, email: a.id } : { rol: "operador", activo: true },
+            extra: `<div class="campo span-full"><label>Empresas a las que accede</label><div class="lista-checks"><label class="switch switch-chico"><input type="checkbox" data-emp="*" ${marcadas.includes("*") ? "checked" : ""}><span class="switch-pista"></span><span class="switch-texto"><strong>Todas</strong></span></label>${ctx.estado.empresas.map((e) => `<label class="switch switch-chico"><input type="checkbox" data-emp="${esc(e.id)}" ${marcadas.includes(e.id) ? "checked" : ""}><span class="switch-pista"></span><span class="switch-texto">${esc(e.nombre)}</span></label>`).join("")}</div></div>`,
+            alGuardar: async (d, form) => {
+              const email = String(d.email).trim().toLowerCase();
+              if (!email.includes("@")) throw new Error("Correo inválido.");
+              const empresas = [...form.querySelectorAll("[data-emp]:checked")].map((x) => x.dataset.emp);
+              if (!empresas.length) throw new Error("Elegí al menos una empresa o «Todas».");
+              if (email === ctx.usuario.email && (d.rol !== "admin" || !d.activo)) throw new Error("No podés quitarte a vos mismo el rol de administrador.");
+              await ctx.db.reemplazarDoc(`accesos/${email}`, { email, nombre: d.nombre || a?.nombre || "", rol: d.rol, activo: d.activo, empresas: empresas.includes("*") ? ["*"] : empresas, ultimoIngreso: a?.ultimoIngreso || "", creadoPor: a?.creadoPor || ctx.usuario.email });
+              toast("Usuario guardado.");
+              vistas.usuarios();
+            },
+          });
+        }
+
+        async function quitarUsuario(a) {
+          if (a.id === ctx.usuario.email) return toast("No podés quitarte el acceso a vos mismo.", "aviso");
+          if (!(await confirmar(`¿Quitar el acceso de ${a.id}? Podés volver a agregarlo cuando quieras.`, { peligro: true, textoOk: "Quitar acceso" }))) return;
+          await ctx.db.purgar(`accesos`, a.id, a.id);
+          // También se quita de la lista anterior para que las reglas no lo sigan dejando pasar.
+          if (legado.emails || legado.admins) {
+            const doc = { emails: (legado.emails || []).filter((x) => x.toLowerCase() !== a.id), admins: (legado.admins || []).filter((x) => x.toLowerCase() !== a.id) };
+            await ctx.db.reemplazarDoc("config/acceso", doc);
+            ctx.estado.acceso = doc;
+          }
+          toast("Acceso quitado.");
+          vistas.usuarios();
+        }
+
+        zona.querySelector('[data-accion="nuevo"]')?.addEventListener("click", () => editarUsuario());
+        zona.querySelector('[data-accion="migrar"]')?.addEventListener("click", async () => {
+          const admins = (legado.admins || []).map((x) => x.toLowerCase());
+          for (const email of sinFicha) await ctx.db.reemplazarDoc(`accesos/${email}`, { email, nombre: "", rol: admins.includes(email) ? "admin" : "contador", activo: true, empresas: ["*"], ultimoIngreso: "", creadoPor: ctx.usuario.email });
+          toast(`Se crearon ${sinFicha.length} fichas de usuario. Ajustá el rol de cada uno.`);
+          vistas.usuarios();
+        });
+        zona.querySelector('[data-accion="roles"]')?.addEventListener("click", async () => {
+          const nuevos = {};
+          for (const k of Object.keys(roles)) {
+            if (k === "admin") continue;
+            nuevos[k] = { nombre: roles[k].nombre, descripcion: roles[k].descripcion, permisos: Object.fromEntries(PERMISOS.map((p) => [p.id, zona.querySelector(`[data-perm="${k}:${p.id}"]`).checked])) };
+          }
+          await ctx.db.reemplazarDoc("config/roles", { roles: nuevos });
+          Object.assign(roles, nuevos);
+          toast("Permisos de los roles guardados. Se aplican en el próximo ingreso de cada usuario.");
         });
       },
 
@@ -372,36 +652,6 @@ export default {
         const marcar = (c) => zona.querySelectorAll(".muestra").forEach((m) => m.classList.toggle("activa", m.dataset.color === c));
         zona.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => { ctx.setApariencia({ acento: b.dataset.color }); marcar(b.dataset.color); }));
         zona.querySelector("[data-color-libre]").addEventListener("input", (e) => { ctx.setApariencia({ acento: e.target.value }); marcar(e.target.value); });
-      },
-
-      async acceso() {
-        if (ctx.db.modo === "local") {
-          zona.innerHTML = `<div class="card"><div class="alerta alerta-info">${icon("info")}<span>En modo local no hay control de acceso: los datos sólo existen en este navegador. Conectá Firebase en “Datos y respaldo” para trabajar en la nube con usuarios autorizados.</span></div></div>`;
-          return;
-        }
-        const acceso = ctx.estado.acceso || {};
-        zona.innerHTML = `
-          <div class="card form-grid">
-            ${ctx.esAdmin ? "" : `<div class="span-full alerta alerta-aviso">${icon("shield")}<span>Sólo un administrador puede modificar los accesos.</span></div>`}
-            <div class="campo span-2"><label>Correos autorizados (uno por línea)</label><textarea rows="8" data-emails ${ctx.esAdmin ? "" : "readonly"}>${esc((acceso.emails || []).join("\n"))}</textarea><small class="ayuda">Pueden ingresar y trabajar con todas las empresas.</small></div>
-            <div class="campo span-2"><label>Administradores (uno por línea)</label><textarea rows="8" data-admins ${ctx.esAdmin ? "" : "readonly"}>${esc((acceso.admins || []).join("\n"))}</textarea><small class="ayuda">Además pueden modificar accesos y la configuración general.</small></div>
-            <div class="span-full alerta alerta-info">${icon("info")}<span>El primer administrador se define en <code>firestore.rules</code> (función <code>esAdminFijo</code>). Tu usuario actual: <strong>${esc(ctx.usuario.email)}</strong>.</span></div>
-            ${ctx.esAdmin ? `<div class="span-full fila-botones fin">${boton("Guardar accesos", { icono: "check", clase: "btn-primario", accion: "guardar" })}</div>` : ""}
-          </div>`;
-        zona.querySelector('[data-accion="guardar"]')?.addEventListener("click", async () => {
-          const lista = (sel) => [...new Set(zona.querySelector(sel).value.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter((x) => x.includes("@")))];
-          const doc = { emails: lista("[data-emails]"), admins: lista("[data-admins]") };
-          if (!doc.admins.length) doc.admins = [ctx.usuario.email];
-          for (const a of doc.admins) if (!doc.emails.includes(a)) doc.emails.push(a);
-          try {
-            await ctx.db.reemplazarDoc("config/acceso", doc);
-            ctx.estado.acceso = doc;
-            toast("Accesos guardados.");
-            vistas.acceso();
-          } catch (e) {
-            toast(e, "error", 7000);
-          }
-        });
       },
 
       async datos() {
@@ -436,10 +686,11 @@ export default {
         const on = (accion, fn) => zona.querySelector(`[data-accion="${accion}"]`)?.addEventListener("click", async () => { try { await fn(); } catch (e) { toast(e, "error", 7000); } });
         const respaldar = async (empresas) => {
           toast("Preparando respaldo…", "info");
-          const salida = { app: APP.nombre, version: APP.version, fecha: new Date().toISOString(), config: { general: await ctx.db.leerDoc("config/general") }, empresas: [] };
+          const salida = { app: APP.nombre, version: APP.version, fecha: new Date().toISOString(), config: { general: await ctx.db.leerDoc("config/general") }, globales: {}, empresas: [] };
+          for (const col of ["profesionales", "imagenes"]) salida.globales[col] = await ctx.db.listar(col, { fresco: true, incluirEliminados: true }).catch(() => []);
           for (const e of empresas) {
             const colecciones = {};
-            for (const col of COLECCIONES_EMPRESA) colecciones[col] = await ctx.db.listar(`empresas/${e.id}/${col}`, { fresco: true });
+            for (const col of COLECCIONES_EMPRESA) colecciones[col] = await ctx.db.listar(`empresas/${e.id}/${col}`, { fresco: true, incluirEliminados: true });
             salida.empresas.push({ empresa: e, colecciones });
           }
           descargarJSON(`respaldo_${empresas.length === 1 ? empresas[0].ruc : "todas"}_${new Date().toISOString().slice(0, 10)}.json`, salida);
@@ -458,6 +709,7 @@ export default {
             const { id, ...g } = datos.config.general;
             await ctx.db.reemplazarDoc("config/general", g);
           }
+          for (const [col, lista] of Object.entries(datos.globales || {})) if (lista?.length) await ctx.db.guardarLote(col, lista);
           for (const { empresa, colecciones } of datos.empresas) {
             const { id, ...e } = empresa;
             await ctx.db.guardarLote("empresas", [{ id, ...e }]);

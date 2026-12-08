@@ -2,6 +2,43 @@ import { encabezado, kpis, renderTabla, insignia, abrirFormulario, toast, confir
 import { esc, fmtNum, fmtGs, fmtFecha, fmtPeriodo, hoyISO, diasEntre, sumBy, formatearRuc, redondear, compararCuentas } from "../utils.js";
 import { armarAsientoPago, guardarAsientoVinculado, eliminarAsientoVinculado } from "../contabilidad.js";
 import { MEDIOS_PAGO } from "../config.js";
+import { imprimirDocumento } from "../imprimir.js";
+import { pedirMotivo } from "../ui.js";
+
+function numeroEnLetras(n) {
+  n = Math.round(Math.abs(Number(n) || 0));
+  if (n === 0) return "cero";
+  const u = ["", "un", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiún", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"];
+  const d = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
+  const c = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"];
+  const menosDeMil = (x) => {
+    if (x === 100) return "cien";
+    const cc = Math.floor(x / 100), r = x % 100;
+    const dec = r < 30 ? u[r] : `${d[Math.floor(r / 10)]}${r % 10 ? ` y ${u[r % 10]}` : ""}`;
+    return [c[cc], dec].filter(Boolean).join(" ");
+  };
+  const partes = [];
+  const millones = Math.floor(n / 1e6), miles = Math.floor((n % 1e6) / 1000), resto = n % 1000;
+  if (millones) partes.push(millones === 1 ? "un millón" : `${numeroEnLetras(millones)} millones`);
+  if (miles) partes.push(miles === 1 ? "mil" : `${menosDeMil(miles)} mil`);
+  if (resto) partes.push(menosDeMil(resto));
+  return partes.join(" ");
+}
+
+export function htmlRecibo(m, empresa) {
+  const esCobro = m.tipoOperacion === "venta";
+  return `
+    <div class="ficha">
+      <div><span>Fecha</span>${fmtFecha(m.fecha)}</div>
+      <div><span>${esCobro ? "Recibimos de" : "Pagamos a"}</span>${esc(m.razonSocial)}</div>
+      <div><span>RUC</span>${esc(m.ruc ? formatearRuc(m.ruc, m.dv) : "")}</div>
+      <div class="ancho"><span>La suma de guaraníes</span><strong>${esc(numeroEnLetras(m.importe)).toUpperCase()}</strong> (Gs. ${fmtNum(m.importe)})</div>
+      <div><span>Concepto</span>${esCobro ? "Cobro" : "Pago"} del comprobante <span class="mono">${esc(m.numeroComprobante)}</span></div>
+      <div><span>Medio</span>${esc(m.medio || "")}</div>
+      <div><span>Referencia</span>${esc(m.referencia || "")}</div>
+    </div>
+    <p class="ayuda">${esCobro ? `Recibo emitido por ${esc(empresa.razonSocial)}.` : `Constancia de pago de ${esc(empresa.razonSocial)}.`} Registrado por ${esc(m.createdBy || "")}.</p>`;
+}
 
 export default {
   async render(contenedor, ctx) {
@@ -55,7 +92,10 @@ export default {
           filas: [...movimientos].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))),
           totales: true,
           vacio: "No hay cobros ni pagos registrados en el periodo.",
-          acciones: [{ icono: "trash", titulo: "Anular", peligro: true, onClick: (m) => anular(m) }],
+          acciones: [
+            { icono: "printer", titulo: "Imprimir recibo", onClick: (m) => imprimirDocumento(ctx, { titulo: m.tipoOperacion === "venta" ? "Recibo de cobro" : "Constancia de pago", subtitulo: `${esc(m.numeroComprobante)} · ${fmtFecha(m.fecha)}`, tipo: "recibo", cuerpo: htmlRecibo(m, ctx.empresa) }) },
+            ...(ctx.puede("anular") || ctx.puede("eliminar") ? [{ icono: "trash", titulo: "Anular", peligro: true, onClick: (m) => anular(m) }] : []),
+          ],
         });
         return;
       }
@@ -132,7 +172,8 @@ export default {
     }
 
     async function anular(m) {
-      if (!(await confirmar(`¿Anular el ${m.tipoOperacion === "venta" ? "cobro" : "pago"} de ${fmtGs(m.importe)} (${m.razonSocial})?`, { peligro: true, textoOk: "Anular" }))) return;
+      const motivo = await pedirMotivo(`¿Anular el ${m.tipoOperacion === "venta" ? "cobro" : "pago"} de ${fmtGs(m.importe)} (${m.razonSocial})? Va a la papelera y el saldo del comprobante vuelve a quedar pendiente.`, { titulo: "Anular movimiento", textoOk: "Anular" });
+      if (motivo === null) return;
       const comp = await ctx.db.obtener(rutaComp, m.compId);
       if (comp) {
         const pagado = Math.max(0, redondear((Number(comp.pagado) || 0) - m.importe));
@@ -140,7 +181,7 @@ export default {
         await ctx.db.guardar(rutaComp, { pagado, saldo, estado: saldo <= 0 ? "PAGADO" : "PENDIENTE" }, comp.id);
       }
       await eliminarAsientoVinculado(ctx, m.asientoId);
-      await ctx.db.eliminar(rutaPagos, m.id, `${m.numeroComprobante} ${m.razonSocial}`);
+      await ctx.db.eliminar(rutaPagos, m.id, `${m.numeroComprobante} ${m.razonSocial}`, motivo);
       toast("Movimiento anulado.");
       await cargar();
     }
