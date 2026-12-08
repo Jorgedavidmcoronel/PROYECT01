@@ -1,12 +1,18 @@
 rules_version = '2';
 
+// Contable PY · reglas de seguridad
+// - Cada usuario tiene una ficha en accesos/{correo} con su rol (admin, contador, operador, consulta),
+//   las empresas a las que accede (["*"] = todas) y si está activo.
+// - Se mantiene la lista anterior config/acceso {emails[], admins[]} por compatibilidad.
+// - Nadie borra físicamente datos contables salvo un administrador: el resto "elimina" marcando
+//   eliminado = true (papelera), que es una modificación.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // Primer administrador: reemplazá por tu correo de Google (en minúsculas).
-    // Después podés sumar usuarios y administradores desde Configuración → Acceso.
     function esAdminFijo() {
-      return request.auth.token.email.lower() in ['TU_CORREO@gmail.com'.lower()];
+      return correo() in ['TU_CORREO@gmail.com'.lower()];
     }
 
     function autenticado() {
@@ -15,56 +21,114 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
-    function acceso() {
-      return get(/databases/$(database)/documents/config/acceso).data;
+    function correo() {
+      return request.auth.token.email.lower();
     }
 
-    function existeAcceso() {
+    // ---- Ficha individual (accesos/{correo}) ----
+    function tieneFicha() {
+      return exists(/databases/$(database)/documents/accesos/$(correo()));
+    }
+    function ficha() {
+      return get(/databases/$(database)/documents/accesos/$(correo())).data;
+    }
+    function fichaActiva() {
+      return tieneFicha() && ficha().get('activo', true) == true;
+    }
+    function rol() {
+      return ficha().get('rol', 'consulta');
+    }
+
+    // ---- Lista anterior (config/acceso) ----
+    function existeLegado() {
       return exists(/databases/$(database)/documents/config/acceso);
+    }
+    function legado() {
+      return get(/databases/$(database)/documents/config/acceso).data;
+    }
+    function enLegado(lista) {
+      return existeLegado() && correo() in legado().get(lista, []);
     }
 
     function esAdmin() {
       return autenticado() && (
-        esAdminFijo() ||
-        (existeAcceso() && request.auth.token.email.lower() in acceso().get('admins', []))
+        esAdminFijo()
+        || (fichaActiva() && rol() == 'admin')
+        || (!tieneFicha() && enLegado('admins'))
       );
     }
 
     function autorizado() {
-      return autenticado() && (
-        esAdmin() ||
-        (existeAcceso() && request.auth.token.email.lower() in acceso().get('emails', []))
-      );
+      return autenticado() && (esAdmin() || fichaActiva() || (!tieneFicha() && enLegado('emails')));
     }
 
-    // Lista de correos autorizados y administradores
+    // Puede cargar y modificar (no es sólo consulta).
+    function escribe() {
+      return esAdmin() || (autorizado() && (!tieneFicha() || rol() in ['contador', 'operador']));
+    }
+
+    function veEmpresa(empresaId) {
+      return esAdmin() || (autorizado() && (!tieneFicha() || ficha().get('empresas', ['*']).hasAny(['*', empresaId])));
+    }
+
+    // ---- Usuarios ----
+    match /accesos/{email} {
+      allow read: if esAdmin() || (autenticado() && email == correo());
+      allow write: if esAdmin();
+      // Cada uno sólo puede actualizar su fecha de último ingreso y su nombre.
+      allow update: if autenticado() && email == correo() && resource.data.get('activo', true) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoIngreso', 'nombre', 'updatedAt', 'updatedBy']);
+    }
+
     match /config/acceso {
       allow read: if autorizado();
       allow write: if esAdmin();
     }
 
-    // Configuración general compartida (catálogos, RG 90, coeficientes)
-    match /config/{documento} {
+    match /config/roles {
       allow read: if autorizado();
-      allow write: if esAdmin() || (autorizado() && documento != 'acceso');
+      allow write: if esAdmin();
     }
 
-    // Empresas y todos sus datos (personas, comprobantes, asientos, etc.)
+    // Configuración general: catálogos, RG 90, membrete, impresión, integraciones
+    match /config/{documento} {
+      allow read: if autorizado();
+      allow write: if esAdmin() || (escribe() && !(documento in ['acceso', 'roles']));
+    }
+
+    // ---- Datos compartidos entre empresas ----
+    match /profesionales/{id} {
+      allow read: if autorizado();
+      allow create, update: if escribe();
+      allow delete: if esAdmin();
+    }
+
+    match /imagenes/{id} {
+      allow read: if autorizado();
+      allow create, update, delete: if escribe();
+    }
+
+    // ---- Empresas ----
     match /empresas/{empresaId} {
-      allow read, write: if autorizado();
+      allow read: if veEmpresa(empresaId);
+      allow create: if escribe();
+      allow update: if escribe() && veEmpresa(empresaId);
+      allow delete: if esAdmin();
 
       match /{coleccion}/{documento} {
-        allow read, write: if autorizado() && coleccion != 'auditoria';
+        allow read: if veEmpresa(empresaId);
+        allow create, update: if coleccion != 'auditoria' && escribe() && veEmpresa(empresaId);
+        allow delete: if esAdmin();
       }
 
       match /auditoria/{documento} {
-        allow read: if autorizado();
-        allow create: if autorizado();
+        allow read: if veEmpresa(empresaId);
+        allow create: if autorizado() && veEmpresa(empresaId);
         allow update, delete: if esAdmin();
       }
     }
 
-    // Datos privados de cada usuario (por ejemplo, su clave de IA si elige guardarla en la cuenta)
+    // Datos privados de cada usuario (por ejemplo, sus claves de IA si elige guardarlas en la cuenta)
     match /usuarios/{uid}/{documento=**} {
       allow read, write: if autenticado() && request.auth.uid == uid;
     }

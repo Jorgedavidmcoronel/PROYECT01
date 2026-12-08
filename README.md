@@ -19,7 +19,10 @@ Sistema web contable y tributario **multi-empresa para Paraguay**, reemplazo mod
 | Timbrados | Propios y de proveedores, vigencias y aviso de vencimiento |
 | Reportes | Liquidación de IVA, archivo **RG 90 para Marangatu** (CSV/ZIP), libro mayor, sumas y saldos, estado de resultados, balance general, auditoría |
 | Asistente IA | Chat con el contexto de la empresa y del periodo; admite adjuntar imágenes y PDF |
-| Configuración | Parámetros contables, catálogos, formato RG 90, IA, apariencia, accesos, respaldo y restauración |
+| Control de datos | Detecta comprobantes cargados dos veces, padrón repetido, DV incorrectos, montos/IVA que no cuadran, saltos de numeración, saldos inconsistentes, asientos huérfanos o descuadrados; corrige con un clic y explica con IA |
+| Responsables y firmas | Lista única de contadores, representantes y auditores (documento, registro profesional, firma en PNG) que cada empresa elige en su ficha |
+| Papelera | Lo eliminado se puede restaurar; sólo el administrador borra definitivamente |
+| Configuración | Parámetros, catálogos, RG 90, membrete e impresión, IA (varias conexiones), integraciones SIFEN, usuarios y permisos, apariencia, respaldo |
 
 ## Puesta en marcha (3 pasos)
 
@@ -83,11 +86,30 @@ y abrí `http://localhost:5500`.
 
 > Los códigos de comprobante e identificación y el layout del archivo RG 90 vienen precargados con los valores habituales; **verificá que coincidan con la especificación vigente publicada por la DNIT** y ajustalos desde Configuración si hubo cambios.
 
+## Usuarios, roles y borrado
+
+- Cada usuario tiene una ficha `accesos/{correo}` con **rol** (Administrador, Contador, Operador de carga, Sólo consulta), **empresas** a las que accede y si está **activo**. Los permisos de cada rol se editan en *Configuración → Usuarios y permisos*; las reglas de Firestore aplican lo mismo del lado del servidor.
+- Cada registro guarda quién lo cargó y quién lo modificó, y *Reportes → Auditoría* muestra la actividad por usuario.
+- **Eliminar** no borra: marca el registro (`eliminado`, `eliminadoPor`, `motivoEliminacion`) y lo manda a la **Papelera**. **Anular** deja el comprobante visible pero fuera de IVA, RG 90 y contabilidad. Sólo un administrador puede **borrar definitivamente**.
+
+## Impresión
+
+Todos los listados, libros, reportes y documentos (ficha de comprobante, asiento, recibo) se imprimen o guardan en PDF con el mismo formato: membrete con logo de la empresa, pie del estudio contable (logo, texto o imagen), número de página, y las firmas de los responsables con su registro profesional. Se configura en *Configuración → Membrete e impresión*. Las imágenes (logos, firmas) se convierten a PNG en el navegador; a las firmas se les quita el fondo blanco.
+
+## Facturación electrónica (SIFEN)
+
+- Sin servidor: importar XML de documentos electrónicos (uno o muchos), pegar el CDC o leer el QR del KuDE.
+- Con el puente (`herramientas/sifen-puente`, Node.js): consulta del CDC en SIFEN, emisión de facturas y notas electrónicas, cancelación. El certificado `.p12` y el CSC quedan sólo en el puente. Ver su `LEEME.md`.
+
 ## Modelo de datos (Firestore)
 
 ```
-config/acceso                  { emails[], admins[] }
-config/general                 { tiposComprobante[], tiposIdentificacion[], monedas[], impuestos{}, rg90{}, coeficientesRevaluo[] }
+accesos/{correo}               { rol, empresas[], activo, nombre, ultimoIngreso }
+config/roles                   { roles: { contador: { permisos{} }, … } }
+config/acceso                  { emails[], admins[] }   (lista anterior, compatible)
+profesionales/{id}             { nombre, titulo, funcion, documento, dv, registro, organismoRegistro, firmaId }
+imagenes/{id}                  { dataUrl (PNG), ancho, alto, tipo: logo|firma|pie }
+config/general                 { tiposComprobante[], …, rg90{}, impresion{}, estudio{}, sifen{} }
 empresas/{empresaId}           { nombre, razonSocial, ruc, dv, regimenIRE, contribuyenteIVA, parametros{}, activo, ... }
   personas/{id}                { ruc, dv, tipoIdentificacion, razonSocial, tipo: cliente|proveedor|ambos, telefono, email }
   timbrados/{id}               { numero, tipo: propio|proveedor, establecimiento, puntoExpedicion, vigenciaDesde, vigenciaHasta }
